@@ -56,7 +56,24 @@ function validate(input: { name?: string; url?: string }) {
   try {
     const url = new URL(input.url ?? "");
     if (url.username || url.password) throw new InputError("Put credentials in the token or header fields, not the server URL.");
-    if (url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname)) {
+    const privateDemoHost =
+      process.env.OPENCREWBOT_MCP_PRIVATE_HOST?.trim().toLowerCase();
+
+    const isTrustedPrivateDemo =
+      typeof privateDemoHost === "string" &&
+      /^[a-z0-9][a-z0-9-]*\.railway\.internal$/.test(privateDemoHost) &&
+      url.hostname.toLowerCase() === privateDemoHost &&
+      url.protocol === "http:" &&
+      url.port === "3021" &&
+      url.pathname === "/mcp" &&
+      url.search === "" &&
+      url.hash === "";
+
+    if (
+      url.protocol !== "https:" &&
+      !["localhost", "127.0.0.1"].includes(url.hostname) &&
+      !isTrustedPrivateDemo
+    ) {
       throw new InputError("Use an https:// URL (http is only allowed for localhost).");
     }
   } catch (error) {

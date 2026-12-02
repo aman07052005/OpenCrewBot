@@ -38,7 +38,15 @@ const server = http.createServer(async (req, res) => {
   await mcp.startHTTP({ url, httpPath: "/mcp", req, res });
 });
 
-server.listen(port, "127.0.0.1", () => console.log(`Synthetic MCP demo listening at http://127.0.0.1:${port}/mcp`));
+const host = process.env.OPENCREWBOT_MCP_DEMO_HOST ?? "127.0.0.1";
+
+if (!["127.0.0.1", "::"].includes(host)) {
+  throw new Error("Invalid MCP demo bind address.");
+}
+
+server.listen(port, host, () => {
+  console.log(`Synthetic MCP demo listening on ${host}:${port}/mcp`);
+});
 const close = async () => { server.close(); await mcp.close(); };
 process.on("SIGINT", () => void close());
 process.on("SIGTERM", () => void close());
