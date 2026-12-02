@@ -28,6 +28,7 @@ export function boot(): Promise<void> {
   g.__opencrewbotBoot ??= (async () => {
     await sweepInterrupted();
     await seed();
+    await seedPublicDemo();
     await recoverExecutionRuns(await store.db(), executionTaskExecutor);
   })();
   return g.__opencrewbotBoot;
@@ -295,4 +296,166 @@ export async function summaries(): Promise<ConversationSummary[]> {
         : undefined,
     };
   });
+}
+
+
+// Synthetic reviewer content. Runs only on the isolated public demo.
+async function seedPublicDemo(): Promise<void> {
+  if (process.env.OPENCREWBOT_PUBLIC_DEMO !== "1") return;
+
+  const marker = "public-demo-content-v1";
+  if (await store.getSetting<boolean>(marker)) return;
+
+  const specs = [
+    {
+      id: "a9000001", name: "Spark", title: "Marketing Strategist",
+      description: "Synthetic demo agent for market intelligence and campaign planning.",
+      emoji: "📣", color: "#e47931",
+      skills: ["skill.market-research", "skill.competitor-analysis"]
+    },
+    {
+      id: "a9000002", name: "Forge", title: "Development Engineer",
+      description: "Synthetic demo agent for code review and development planning.",
+      emoji: "🛠️", color: "#5485e8",
+      skills: ["skill.code-review"]
+    },
+    {
+      id: "a9000003", name: "Cipher", title: "Business Analyst",
+      description: "Synthetic demo agent for business metrics and structured data analysis.",
+      emoji: "📊", color: "#9a70de",
+      skills: ["skill.data-analysis"]
+    },
+    {
+      id: "a9000004", name: "Ledger", title: "Financial Analyst",
+      description: "Synthetic demo agent for financial models and business forecasts.",
+      emoji: "💹", color: "#299b82",
+      skills: ["skill.financial-modelling"]
+    },
+    {
+      id: "a9000005", name: "Sentinel", title: "Quality Reviewer",
+      description: "Synthetic demo agent for quality assurance and risk reviews.",
+      emoji: "🛡️", color: "#6c83a3",
+      skills: ["skill.code-review"]
+    },
+    {
+      id: "a9000006", name: "Beacon", title: "Outreach Specialist",
+      description: "Synthetic demo agent for lead qualification and outreach drafting.",
+      emoji: "🎯", color: "#d65b7c",
+      skills: ["skill.lead-generation", "skill.email-drafting"]
+    }
+  ];
+
+  const existing = await store.listBots();
+  const handles = new Set(existing.map(b => b.handle));
+
+  for (const item of specs) {
+    const handle = item.name.toLowerCase();
+    if (handles.has(handle)) continue;
+
+    const bot: Bot = {
+      id: item.id,
+      name: item.name,
+      handle,
+      title: item.title,
+      description: item.description,
+      instructions:
+        "This is a synthetic public demonstration profile. " +
+        "Do not claim access to live research, accounts, or private data.",
+      emoji: item.emoji,
+      color: item.color,
+      model: DEFAULT_MODEL,
+      tools: {
+        webSearch: false,
+        memory: true,
+        codeMode: false,
+        browser: false,
+        askUser: true
+      },
+      connections: [],
+      approval: "ask",
+      pinned: false,
+      createdAt: new Date().toISOString(),
+      agentConfig: {
+        source: "template",
+        generationMode: "template",
+        templateId: "public-demo",
+        creationRequest: "Synthetic reviewer demonstration.",
+        skillIds: item.skills,
+        memory: { enabled: true, storage: "markdown" },
+        expectedOutputFormat: "Structured demonstration summary"
+      }
+    };
+
+    await store.saveBot(bot);
+  }
+
+  const bots = await store.listBots();
+  const get = (name: string) => {
+    const bot = bots.find(b => b.name === name);
+    if (!bot) throw new Error("Missing demo agent: " + name);
+    return bot.id;
+  };
+
+  const roomSpecs = [
+    {
+      id: "b9000001",
+      name: "Market Intelligence",
+      topic: "Synthetic demo: university market research and competitor comparison",
+      emoji: "🔎",
+      members: ["Scout", "Spark", "Cipher"],
+      lead: "Spark"
+    },
+    {
+      id: "b9000002",
+      name: "Marketing Campaign",
+      topic: "Synthetic demo: student recruitment and outreach planning",
+      emoji: "📣",
+      members: ["Spark", "Quill", "Beacon"],
+      lead: "Spark"
+    },
+    {
+      id: "b9000003",
+      name: "Business Analytics",
+      topic: "Synthetic demo: admissions funnel and financial analysis",
+      emoji: "📈",
+      members: ["Cipher", "Ledger", "Atlas"],
+      lead: "Cipher"
+    },
+    {
+      id: "b9000004",
+      name: "Development Team",
+      topic: "Synthetic demo: code review and engineering improvements",
+      emoji: "💻",
+      members: ["Forge", "Sentinel", "Atlas"],
+      lead: "Forge"
+    }
+  ];
+
+  const existingRooms = await store.listRooms();
+  const studio = existingRooms.find(r => r.name === "Studio");
+
+  for (let i = 0; i < roomSpecs.length; i++) {
+    const item = roomSpecs[i];
+
+    const alreadyExists = existingRooms.find(r => r.name === item.name);
+    if (alreadyExists) continue;
+
+    const room: Room = {
+      id: i === 0 && studio ? studio.id : item.id,
+      name: item.name,
+      topic: item.topic,
+      emoji: item.emoji,
+      memberIds: item.members.map(get),
+      leadId: get(item.lead),
+      responder: "auto",
+      pinned: i === 0,
+      createdAt: i === 0 && studio
+        ? studio.createdAt
+        : new Date().toISOString()
+    };
+
+    await store.saveRoom(room);
+  }
+
+  await store.setSetting(marker, true);
 }
