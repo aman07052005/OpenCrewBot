@@ -26,7 +26,7 @@ export function gmailProxy(apiKey: string, userId: string, accountId: string, fe
     if (path !== "/profile" && path !== "/messages" && !/^\/messages\/[A-Za-z0-9_-]{1,128}$/.test(path)) throw new Error("Unsupported Gmail read operation.");
     const endpoint = BASE + path;
     try {
-      const response = await fetcher(PROXY, { method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(12_000), headers: { "Content-Type": "application/json", "x-api-key": apiKey }, body: JSON.stringify({ connected_account_id: accountId, user_id: userId, endpoint, method: "GET", parameters: Object.entries(query).map(([name, value]) => ({ name, value, type: "query" })) }) });
+      const response = await fetcher(PROXY, { method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(12_000), headers: { "Content-Type": "application/json", "x-api-key": apiKey }, body: JSON.stringify({ connected_account_id: accountId, user_id: userId, endpoint, method: "GET", parameters: Object.entries(query).map(([name, value]) => ({ name, value, in: "query" })) }) });
       if (!response.ok || !response.body) throw new Error("Provider request failed.");
       const reader = response.body.getReader(); let bytes = 0; const chunks: Uint8Array[] = [];
       try { for (;;) { const { done, value } = await reader.read(); if (done) break; bytes += value.byteLength; if (bytes > MAX_RESPONSE) throw new Error("Response exceeds limit."); chunks.push(value); } }
