@@ -369,7 +369,7 @@ test("on-disk persistence, restart recovery, and legacy application data compati
 
 test("execution API routes remain covered by localhost and same-origin proxy checks", async () => {
   const proxySource = await readFile(new URL("../src/proxy.ts", import.meta.url), "utf8");
-  assert.match(proxySource, /matcher:\s*"\/api\/:path\*"/);
+  assert.match(proxySource, /matcher:\s*"\/\(\(\?!_next\/static\|_next\/image\|favicon\.ico\)\.\*\)"/);
   assert.match(proxySource, /LOCAL_HOSTS\s*=\s*new Set\(\["localhost", "127\.0\.0\.1"/);
   assert.match(proxySource, /site !== "same-origin" && site !== "none"/);
   assert.match(proxySource, /originHost !== host/);

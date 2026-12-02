@@ -1,4 +1,4 @@
-// The API has no sign-in: it trusts whoever can reach it, which should only be
+﻿// The API has no sign-in: it trusts whoever can reach it, which should only be
 // you, on this machine. Two layers keep it that way:
 //
 // - Network: `pnpm dev` / `pnpm start` listen on 127.0.0.1 only, so other
@@ -29,6 +29,22 @@ function hostname(hostHeader: string | null): string {
 const forbidden = (why: string) => NextResponse.json({ error: `Blocked: ${why}` }, { status: 403 });
 
 export function proxy(request: NextRequest) {
+  // Public demo: block API writes and page-level Server Actions.
+  const isApi =
+    request.nextUrl.pathname === "/api" ||
+    request.nextUrl.pathname.startsWith("/api/");
+
+  if (
+    process.env.OPENCREWBOT_PUBLIC_DEMO === "1" &&
+    request.method !== "GET" &&
+    request.method !== "HEAD"
+  ) {
+    return forbidden("Public demo is read-only.");
+  }
+
+  // Keep normal page navigation accessible, including from external links.
+  // API requests still pass through the existing host/origin checks.
+  if (!isApi) return NextResponse.next();
   const host = request.headers.get("host");
   if (!allowedHosts().has(hostname(host).toLowerCase())) {
     return forbidden("OpenCrewBot only answers on localhost. Set OPENCREWBOT_ALLOWED_HOSTS to serve it on another host name.");
@@ -65,5 +81,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: "/api/:path*",
+  matcher: "/((?!_next/static|_next/image|favicon.ico).*)",
 };
+
