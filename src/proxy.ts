@@ -47,7 +47,18 @@ export function proxy(request: NextRequest) {
     } catch {
       return forbidden("bad origin.");
     }
-    if (originHost !== host) return forbidden("cross-origin request.");
+    const trustedPublicOrigin = process.env.OPENCREWBOT_PUBLIC_ORIGIN;
+    const privateHost = hostname(host).toLowerCase();
+
+    const trustedRailwayProxy =
+      Boolean(trustedPublicOrigin) &&
+      origin === trustedPublicOrigin &&
+      privateHost.endsWith(".railway.internal") &&
+      allowedHosts().has(privateHost);
+
+    if (originHost !== host && !trustedRailwayProxy) {
+      return forbidden("cross-origin request.");
+    }
   }
 
   return NextResponse.next();
