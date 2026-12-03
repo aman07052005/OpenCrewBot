@@ -59,11 +59,11 @@ export function Menu({
   );
 }
 
-function RowItem({ row }: { row: Row }) {
-  const { state, open, setInspector, toast } = useApp();
+function RowItem({ row, publicDemo = false }: { row: Row; publicDemo?: boolean }) {
+  const { state, open, openDirectory, setInspector, toast } = useApp();
   const [menu, setMenu] = useState(false);
   const conversationId = `${row.kind === "room" ? "room" : "dm"}:${row.id}`;
-  const active = state.view === "chat" && state.active === conversationId;
+  const active = !publicDemo && state.view === "chat" && state.active === conversationId;
   const summary = row.summary;
   const running = summary?.running ?? [];
   const name = row.kind === "room" ? row.room.name : row.bot.name;
@@ -124,8 +124,9 @@ function RowItem({ row }: { row: Row }) {
   return (
     <li className="group relative">
       <button
-        onClick={() => open(conversationId)}
+        onClick={() => publicDemo ? openDirectory(row.kind, row.id) : open(conversationId)}
         onContextMenu={(e) => {
+          if (publicDemo) return;
           e.preventDefault();
           setMenu(true);
         }}
@@ -160,14 +161,14 @@ function RowItem({ row }: { row: Row }) {
           </span>
         </span>
       </button>
-      <IconButton
+      {!publicDemo && <IconButton
         label={`More for ${name}`}
         onClick={() => setMenu((m) => !m)}
         className="absolute top-2 right-2 h-7 w-7 bg-raised-2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
       >
         <MoreHorizontal size={15} />
-      </IconButton>
-      {menu && <Menu items={items} onClose={() => setMenu(false)} className="top-10 right-2" />}
+      </IconButton>}
+      {!publicDemo && menu && <Menu items={items} onClose={() => setMenu(false)} className="top-10 right-2" />}
     </li>
   );
 }
@@ -284,6 +285,7 @@ export function Sidebar() {
       {!publicDemo && <button onClick={openSkills} aria-current={state.view === "skills" ? "page" : undefined} className={clsx("mx-3 mb-2 flex h-10 items-center gap-2.5 rounded-xl px-3 text-left text-[14px] font-medium transition-colors", state.view === "skills" ? "bg-active text-ink" : "text-mute hover:bg-hover hover:text-ink")}>
         <Wrench size={17} /> Skills manager
       </button>}
+      {publicDemo && <button onClick={openSkills} aria-current={state.view === "skills" ? "page" : undefined} className={clsx("mx-3 mb-2 flex h-10 items-center gap-2.5 rounded-xl px-3 text-left text-[14px] font-medium transition-colors", state.view === "skills" ? "bg-active text-ink" : "text-mute hover:bg-hover hover:text-ink")}><Wrench size={17} /> Registered skills</button>}
       {!publicDemo && <button onClick={openApprovals} aria-current={state.view === "approvals" ? "page" : undefined} className={clsx("mx-3 mb-2 flex h-10 items-center gap-2.5 rounded-xl px-3 text-left text-[14px] font-medium transition-colors", state.view === "approvals" ? "bg-active text-ink" : "text-mute hover:bg-hover hover:text-ink")}><ClipboardCheck size={17} /> Approvals</button>}
       {!publicDemo && <button onClick={openSchedules} aria-current={state.view === "schedules" ? "page" : undefined} className={clsx("mx-3 mb-2 flex h-10 items-center gap-2.5 rounded-xl px-3 text-left text-[14px] font-medium transition-colors", state.view === "schedules" ? "bg-active text-ink" : "text-mute hover:bg-hover hover:text-ink")}><CalendarClock size={17} /> Schedules</button>}
       {!publicDemo && <button onClick={openModels} aria-current={state.view === "models" ? "page" : undefined} className={clsx("mx-3 mb-2 flex h-10 items-center gap-2.5 rounded-xl px-3 text-left text-[14px] font-medium transition-colors", state.view === "models" ? "bg-active text-ink" : "text-mute hover:bg-hover hover:text-ink")}><Cpu size={17} /> Models & usage</button>}
@@ -314,9 +316,13 @@ export function Sidebar() {
 
       <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pb-4">
         {!state.loaded && <p className="px-3 py-6 text-sm text-mute">Loading…</p>}
-        {!publicDemo && rows.map((row) => (
-          <RowItem key={`${row.kind}:${row.id}`} row={row} />
-        ))}
+        {publicDemo && <>
+          <p className="px-3 pt-3 pb-1 text-[10px] font-semibold tracking-wider text-faint uppercase">Agents ({state.bots.length})</p>
+          {rows.filter((row) => row.kind === "bot").map((row) => <RowItem key={`${row.kind}:${row.id}`} row={row} publicDemo />)}
+          <p className="px-3 pt-4 pb-1 text-[10px] font-semibold tracking-wider text-faint uppercase">Rooms ({state.rooms.length})</p>
+          {rows.filter((row) => row.kind === "room").map((row) => <RowItem key={`${row.kind}:${row.id}`} row={row} publicDemo />)}
+        </>}
+        {!publicDemo && rows.map((row) => <RowItem key={`${row.kind}:${row.id}`} row={row} />)}
       </ul>
 
       {publicDemo ? <div className="mt-auto border-t border-line px-5 py-4 text-[12px] text-mute">Public demo · MOCK workflows</div> : <SidebarFooter />}

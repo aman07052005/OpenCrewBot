@@ -18,6 +18,8 @@ import { SkillsManager } from "./SkillsManager";
 import { ApprovalsManager } from "./ApprovalsManager";
 import { ScheduledWorkflowsManager } from "./ScheduledWorkflowsManager";
 import { ModelsManager } from "./ModelsManager";
+import { PublicDemoDirectory, PublicDemoSkills } from "./PublicDemoExplore";
+import { resolvePublicDemoDestination } from "@/lib/shared/public-demo-navigation";
 
 /** Modal sheets. Editing an existing bot or room happens in the inspector instead. */
 export type Panel = { kind: "new-bot" } | { kind: "new-room" } | { kind: "settings" } | { kind: "connections" } | { kind: "memory" } | null;
@@ -38,6 +40,7 @@ interface AppContext {
   openApprovals: () => void;
   openSchedules: () => void;
   openModels: () => void;
+  openDirectory: (kind: "bot" | "room", id: string) => void;
   refresh: () => Promise<void>;
   setPanel: (panel: Panel) => void;
   inspector: InspectorState;
@@ -77,6 +80,7 @@ const isWide = () => window.matchMedia("(min-width: 1280px)").matches;
 export function OpenCrewBotApp() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [executionTarget, setExecutionTarget] = useState<string | null>(null);
+  const [directoryTarget, setDirectoryTarget] = useState<{ kind: "bot" | "room"; id: string } | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [inspector, setInspectorState] = useState<InspectorState>({ open: false, tab: "details" });
   const [sidebarOpen, setSidebarState] = useState(true);
@@ -151,24 +155,54 @@ export function OpenCrewBotApp() {
   const openApprovals = useCallback(() => { dispatch({ type: "view", view: "approvals" }); if (window.location.hash !== "#approvals") window.history.replaceState(null, "", "#approvals"); }, []);
   const openSchedules = useCallback(() => { dispatch({ type: "view", view: "schedules" }); if (window.location.hash !== "#schedules") window.history.replaceState(null, "", "#schedules"); }, []);
   const openModels = useCallback(() => { dispatch({ type: "view", view: "models" }); if (window.location.hash !== "#models") window.history.replaceState(null, "", "#models"); }, []);
+  const openDirectory = useCallback((kind: "bot" | "room", id: string) => {
+    if (state.status?.publicDemo !== true) return;
+    setDirectoryTarget({ kind, id });
+    dispatch({ type: "view", view: "directory" });
+    const hash = `#${kind === "bot" ? "agents" : "rooms"}/${encodeURIComponent(id)}`;
+    if (window.location.hash !== hash) window.history.replaceState(null, "", hash);
+  }, [state.status?.publicDemo]);
+
+  useEffect(() => {
+    if (!state.loaded || !state.status?.publicDemo) return;
+    const onLocationChange = () => {
+      const destination = resolvePublicDemoDestination(window.location.hash, new Set(state.bots.map((bot) => bot.id)), new Set(state.rooms.map((room) => room.id)));
+      if (window.location.hash !== destination.hash) window.history.replaceState(null, "", `${window.location.pathname}${destination.hash}`);
+      setExecutionTarget(destination.view === "executions" ? destination.runId : null);
+      setDirectoryTarget(destination.view === "directory" ? { kind: destination.kind, id: destination.id } : null);
+      dispatch({ type: "view", view: destination.view });
+    };
+    window.addEventListener("hashchange", onLocationChange);
+    window.addEventListener("popstate", onLocationChange);
+    return () => { window.removeEventListener("hashchange", onLocationChange); window.removeEventListener("popstate", onLocationChange); };
+  }, [state.loaded, state.status?.publicDemo, state.bots, state.rooms]);
 
   // First load: data, then the conversation from the URL (or the first pinned bot on wide screens).
   useEffect(() => {
     (async () => {
       // Back from a Composio sign-in: say so, let bots reload their app tools, tidy the URL.
-      const params = new URLSearchParams(window.location.search);
-      const connected = params.get("connected");
-      if (connected) {
-        const ok = params.get("status") !== "failed";
-        toast(ok ? `${connected.charAt(0).toUpperCase()}${connected.slice(1)} connected. Switch it on for a bot in its Details.` : `Connecting ${connected} didn't finish.`);
-        if (ok) void api.connectionsChanged().catch(() => {});
-        window.history.replaceState(null, "", window.location.pathname + window.location.hash);
-        setPanel({ kind: "connections" });
-      }
       try {
         const data = await api.bootstrap();
         dispatch({ type: "bootstrap", ...data });
-        const fromHash = decodeURIComponent(window.location.hash.slice(1));
+        let fromHash = window.location.hash.slice(1);
+        try { fromHash = decodeURIComponent(fromHash); } catch { fromHash = ""; }
+        if (data.status.publicDemo) {
+          const destination = resolvePublicDemoDestination(window.location.hash, new Set(data.bots.map((item) => item.id)), new Set(data.rooms.map((item) => item.id)));
+          setExecutionTarget(destination.view === "executions" ? destination.runId : null);
+          setDirectoryTarget(destination.view === "directory" ? { kind: destination.kind, id: destination.id } : null);
+          dispatch({ type: "view", view: destination.view });
+          if (window.location.hash !== destination.hash) window.history.replaceState(null, "", `${window.location.pathname}${destination.hash}`);
+          return;
+        }
+        const params = new URLSearchParams(window.location.search);
+        const connected = params.get("connected");
+        if (connected) {
+          const ok = params.get("status") !== "failed";
+          toast(ok ? `${connected.charAt(0).toUpperCase()}${connected.slice(1)} connected. Switch it on for a bot in its Details.` : `Connecting ${connected} didn't finish.`);
+          if (ok) void api.connectionsChanged().catch(() => {});
+          window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+          setPanel({ kind: "connections" });
+        }
         const ids = new Set(data.conversations.map((c) => c.id));
         if (fromHash === "skills") dispatch({ type: "view", view: "skills" });
         else if (fromHash === "approvals") dispatch({ type: "view", view: "approvals" });
@@ -193,6 +227,7 @@ export function OpenCrewBotApp() {
 
   // One live stream for everything. After a drop, resync what we may have missed.
   useEffect(() => {
+    if (!state.loaded || state.status?.publicDemo) return;
     let dropped = false;
     let refetch: number | undefined;
     const source = new EventSource("/api/events");
@@ -214,17 +249,17 @@ export function OpenCrewBotApp() {
       }
     };
     return () => source.close();
-  }, [refresh, loadTranscript]);
+  }, [refresh, loadTranscript, state.loaded, state.status?.publicDemo]);
 
   // Reading a conversation that gets new replies keeps it read on the server too.
   const activeUnreadMarker = state.active ? state.transcripts[state.active]?.length : 0;
   useEffect(() => {
-    if (state.active && document.visibilityState === "visible") void api.read(state.active).catch(() => {});
-  }, [state.active, activeUnreadMarker]);
+    if (!state.status?.publicDemo && state.active && document.visibilityState === "visible") void api.read(state.active).catch(() => {});
+  }, [state.active, activeUnreadMarker, state.status?.publicDemo]);
 
   const value = useMemo(
-    () => ({ state, dispatch, open, openExecutions, openSkills, openApprovals, openSchedules, openModels, refresh, setPanel, inspector, setInspector, sidebarOpen, setSidebarOpen, toast }),
-    [state, open, openExecutions, openSkills, openApprovals, openSchedules, openModels, refresh, inspector, setInspector, sidebarOpen, setSidebarOpen, toast],
+    () => ({ state, dispatch, open, openExecutions, openSkills, openApprovals, openSchedules, openModels, openDirectory, refresh, setPanel, inspector, setInspector, sidebarOpen, setSidebarOpen, toast }),
+    [state, open, openExecutions, openSkills, openApprovals, openSchedules, openModels, openDirectory, refresh, inspector, setInspector, sidebarOpen, setSidebarOpen, toast],
   );
   const showInspector = state.view === "chat" && inspector.open && Boolean(state.active);
 
@@ -234,14 +269,14 @@ export function OpenCrewBotApp() {
         <div
           className={clsx(
             "h-full shrink-0 border-r border-line",
-            state.view === "executions" || state.view === "skills" || state.view === "approvals" || state.view === "schedules" || state.view === "models" ? "hidden md:flex md:w-[312px]" : state.active ? "hidden" : "flex w-full",
+            state.view === "executions" || state.view === "skills" || state.view === "directory" || state.view === "approvals" || state.view === "schedules" || state.view === "models" ? "hidden md:flex md:w-[312px]" : state.active ? "hidden" : "flex w-full",
             sidebarOpen ? "md:flex md:w-[312px]" : "md:hidden",
           )}
         >
           <Sidebar />
         </div>
-        <main className={clsx("relative h-full min-w-0 flex-1", state.view === "executions" || state.view === "skills" || state.view === "approvals" || state.view === "schedules" || state.view === "models" || state.active ? "flex" : "hidden md:flex")}>
-          {state.view === "executions" ? <ExecutionDashboard key={executionTarget ?? "all"} initialRunId={executionTarget} /> : state.view === "skills" ? <SkillsManager /> : state.view === "approvals" ? <ApprovalsManager /> : state.view === "schedules" ? <ScheduledWorkflowsManager /> : state.view === "models" ? <ModelsManager /> : <ChatView />}
+        <main className={clsx("relative h-full min-w-0 flex-1", state.view === "executions" || state.view === "skills" || state.view === "directory" || state.view === "approvals" || state.view === "schedules" || state.view === "models" || state.active ? "flex" : "hidden md:flex")}>
+          {state.view === "executions" ? <ExecutionDashboard key={executionTarget ?? "all"} initialRunId={executionTarget} /> : state.view === "skills" ? (state.status?.publicDemo ? <PublicDemoSkills /> : <SkillsManager />) : state.view === "directory" && state.status?.publicDemo ? <PublicDemoDirectory target={directoryTarget} bots={state.bots} rooms={state.rooms} /> : state.view === "approvals" ? <ApprovalsManager /> : state.view === "schedules" ? <ScheduledWorkflowsManager /> : state.view === "models" ? <ModelsManager /> : <ChatView />}
         </main>
         {showInspector && (
           <>

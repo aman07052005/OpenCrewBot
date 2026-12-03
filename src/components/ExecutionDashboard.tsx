@@ -271,7 +271,7 @@ export function ExecutionDashboard({ initialRunId = null }: { initialRunId?: str
         </div>
       </div>
 
-      {showCreate && <CreateRunDrawer bots={state.bots} publicDemo={publicDemo} onClose={() => setShowCreate(false)} onCreate={createRun} />}
+      {showCreate && <CreateRunDrawer bots={publicDemo ? state.bots.filter((bot) => ["scout", "quill", "atlas"].includes(bot.handle)) : state.bots} publicDemo={publicDemo} onClose={() => setShowCreate(false)} onCreate={createRun} />}
       {showChiefOfStaff && !publicDemo && <ChiefOfStaffDrawer bots={state.bots} onClose={() => setShowChiefOfStaff(false)} onCreate={createChiefOfStaffRun} />}
     </section>
   );
