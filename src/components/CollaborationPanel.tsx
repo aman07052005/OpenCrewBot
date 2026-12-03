@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/client/api";
 import type { Bot, ChiefOfStaffTask, ExecutionMode, Room } from "@/lib/shared/types";
 import type { CollaborationDraft, CollaborationSession } from "@/lib/shared/collaboration";
+import { reassignChiefOfStaffTaskAgent } from "@/lib/shared/collaboration";
+import { EXECUTABLE_SKILL_IDS } from "@/lib/shared/agent-skills";
 import { useApp } from "./OpenCrewBotApp";
 import { Button, inputClass } from "./ui";
 
@@ -104,7 +106,12 @@ export function CollaborationPanel({ room, members }: { room: Room; members: Bot
               <p className="text-sm font-medium">{t.isFinalConsolidation ? "Final (after bounded review)" : t.key}</p>
               <input aria-label={`Title ${t.key}`} className={inputClass} value={t.title} maxLength={300} onChange={(e) => editTask(t.key, { title: e.target.value })} disabled={busy} />
               <textarea aria-label={`Instructions ${t.key}`} className={`${inputClass} min-h-20`} value={t.instructions} maxLength={8000} onChange={(e) => editTask(t.key, { instructions: e.target.value })} disabled={busy} />
-              <select aria-label={`Agent ${t.key}`} className={inputClass} value={t.agentId} onChange={(e) => editTask(t.key, { agentId: e.target.value })} disabled={busy}>{members.filter((b) => draft.memberIds.includes(b.id)).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+              <select aria-label={`Agent ${t.key}`} className={inputClass} value={t.agentId} onChange={(e) => {
+                const agent = members.find((member) => member.id === e.target.value);
+                const enabledSkills = (agent?.agentConfig?.skillIds ?? []).filter((id) => EXECUTABLE_SKILL_IDS.includes(id as never));
+                editTask(t.key, reassignChiefOfStaffTaskAgent(t, e.target.value, enabledSkills));
+              }} disabled={busy}>{members.filter((b) => draft.memberIds.includes(b.id)).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+              {t.skillId && <p className="text-xs text-mute">Registered skill: {t.skillId}</p>}
               {!t.isFinalConsolidation && <div className="flex flex-wrap gap-2 text-xs text-mute">Dependencies: {draft.plan.tasks.filter((d) => d.key !== t.key && !d.isFinalConsolidation).map((d) => <label key={d.key}><input type="checkbox" checked={t.dependsOn.includes(d.key)} disabled={busy} onChange={(e) => editTask(t.key, { dependsOn: e.target.checked ? [...t.dependsOn, d.key] : t.dependsOn.filter((k) => k !== d.key) })} /> {d.key}</label>)}</div>}
               <p className="text-xs text-mute">{t.rationale}</p>
             </div>)}

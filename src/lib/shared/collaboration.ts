@@ -1,4 +1,18 @@
 import type { ChiefOfStaffPlan, ExecutionMode, ExecutionRun } from "./types";
+import { EXECUTABLE_SKILL_IDS } from "./agent-skills.ts";
+
+/** Keep a task's skill only when the newly assigned agent is allowed to run it. */
+export function reassignChiefOfStaffTaskAgent<T extends { agentId: string; skillId?: string; skillInput?: unknown }>(
+  task: T,
+  agentId: string,
+  enabledSkillIds: readonly string[],
+): T {
+  const keepsSkill = !task.skillId || (
+    EXECUTABLE_SKILL_IDS.includes(task.skillId as never) && enabledSkillIds.includes(task.skillId)
+  );
+  if (keepsSkill) return { ...task, agentId };
+  return { ...task, agentId, skillId: undefined, skillInput: undefined };
+}
 
 export type CollaborationPhase = "work" | "requests" | "review" | "final" | "continuation";
 export type CollaborationRequestKind = "question" | "delegation" | "verification_request" | "challenge";

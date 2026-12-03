@@ -22,7 +22,21 @@ const schemas = {
 export const SkillRunSchema = z.object({ skillId: z.enum(EXECUTABLE_SKILL_IDS as [ExecutableSkillId, ...ExecutableSkillId[]]), input: z.unknown(), mode: z.enum(["mock", "live"]).default("mock") }).strict();
 export function getSkillInputSchema(id: ExecutableSkillId) { return schemas[id]; }
 export function validateSkillInput(id: ExecutableSkillId, input: unknown) { return schemas[id].parse(input); }
-export function skillForObjective(objective: string, allowed: string[]): ExecutableSkillId | undefined { const v = objective.toLowerCase(); const picks: Array<[RegExp, ExecutableSkillId]> = [[/competitor|competitive/, "skill.competitor-analysis"], [/revenue|profit|forecast|break.?even|financial/, "skill.financial-modelling"], [/csv|dataset|data analysis|median|aggregate/, "skill.data-analysis"], [/presentation|slides|deck/, "skill.presentation-creation"], [/email|outreach|subject line/, "skill.email-drafting"], [/code review|repository|source code/, "skill.code-review"], [/lead|prospect|organization/, "skill.lead-generation"], [/market|research|industry/, "skill.market-research"]]; return picks.find(([r, id]) => r.test(v) && allowed.includes(id))?.[1]; }
+export function skillForObjective(objective: string, allowed: string[]): ExecutableSkillId | undefined {
+  const v = objective.toLowerCase();
+  const executableAllowed = new Set(EXECUTABLE_SKILL_IDS.filter((id) => allowed.includes(id)));
+  const picks: Array<[RegExp, ExecutableSkillId]> = [
+    [/competitor|competitive/, "skill.competitor-analysis"],
+    [/revenue|profit|forecast|break.?even|financial/, "skill.financial-modelling"],
+    [/csv|dataset|data analysis|median|aggregate/, "skill.data-analysis"],
+    [/presentation|slides|deck/, "skill.presentation-creation"],
+    [/email|outreach|subject line/, "skill.email-drafting"],
+    [/code review|repository|source code/, "skill.code-review"],
+    [/lead|prospect|organization/, "skill.lead-generation"],
+    [/market|research|industry/, "skill.market-research"],
+  ];
+  return picks.find(([pattern, id]) => pattern.test(v) && executableAllowed.has(id))?.[1];
+}
 function safeCell(v: unknown) { const s = String(v ?? ""); return /^[=+\-@]/.test(s) ? `'${s}` : s; }
 function parseCsv(raw: string): Record<string, string>[] { const lines = raw.replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim()); if (lines.length < 2) throw new Error("CSV needs a header and at least one data row."); const row = (line: string) => { const out: string[] = []; let cur = "", quote = false; for (let i = 0; i < line.length; i++) { const c = line[i]; if (c === '"') { if (quote && line[i + 1] === '"') { cur += c; i++; } else quote = !quote; } else if (c === "," && !quote) { out.push(cur); cur = ""; } else cur += c; } if (quote) throw new Error("Malformed CSV: unclosed quote."); out.push(cur); return out; }; const headers = row(lines[0]).map((h) => h.trim()); if (!headers.every(Boolean) || new Set(headers).size !== headers.length) throw new Error("CSV headers must be unique and non-empty."); return lines.slice(1).map((line) => Object.fromEntries(headers.map((h, i) => [h, row(line)[i] ?? ""]))); }
 function stats(values: number[]) { const sorted = [...values].sort((a,b)=>a-b); const mid = Math.floor(sorted.length / 2); return { count: values.length, sum: values.reduce((a,b)=>a+b,0), mean: values.reduce((a,b)=>a+b,0) / values.length, median: sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2, min: sorted[0], max: sorted.at(-1) }; }

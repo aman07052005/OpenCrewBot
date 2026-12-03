@@ -91,6 +91,15 @@ test("capability discovery reports configured identity, model, instructions, and
   assert.match(writer.unavailableDuringExecution.join(" "), /Memory tools are unavailable/);
 });
 
+test("planner capabilities contain executable skills only", () => {
+  const [agent] = discoverAgentCapabilities([{
+    ...bots[0],
+    agentConfig: { skillIds: ["skill.market-research", "skill.research", "skill.marketing-strategy"] },
+  }]);
+  assert.deepEqual(agent.skillIds, ["skill.market-research"]);
+  assert.deepEqual(Object.keys(agent.skillInputHints), ["skill.market-research"]);
+});
+
 test("mock planner decomposes general business objectives, selects matching agents, and labels its output", async () => {
   let modelCalls = 0;
   const plan = await planChiefOfStaff({

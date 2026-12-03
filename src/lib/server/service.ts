@@ -18,12 +18,25 @@ import { executionTaskExecutor } from "./execution-adapter";
 import { AgentFactoryMetadataSchema, AgentToolsSchema } from "./agent-factory";
 import { createBotRecord } from "./bot-creation";
 import { validateModelConfig } from "./model-routing";
+import { SEEDED_AGENT_EXECUTABLE_SKILLS } from "../shared/seeded-agent-skills";
 
 export { InputError };
 
 // ── seeding and restart cleanup (once per process) ──────────────────────
 
 const g = globalThis as unknown as { __opencrewbotBoots?: Map<string, Promise<void>> };
+
+function seededAgentConfig(handle: string, memoryEnabled: boolean, templateId = `seed-${handle}`) {
+  return {
+    source: "template" as const,
+    generationMode: "template" as const,
+    templateId,
+    creationRequest: `Built-in OpenCrewBot ${handle} profile`,
+    skillIds: [...(SEEDED_AGENT_EXECUTABLE_SKILLS[handle] ?? [])],
+    memory: { enabled: memoryEnabled, storage: "markdown" as const },
+    expectedOutputFormat: "Clear, structured work matching the task instructions",
+  };
+}
 
 export function boot(): Promise<void> {
   const boots = (g.__opencrewbotBoots ??= new Map());
@@ -56,7 +69,10 @@ async function sweepInterrupted() {
 
 async function seed() {
   const seedMarker = join(appDataDir(), ".seeded");
-  if (existsSync(seedMarker)) return;
+  if (existsSync(seedMarker)) {
+    await ensureBaseSeedAgentSkills();
+    return;
+  }
   const tools = { webSearch: true, memory: true, codeMode: false, browser: false, askUser: true };
   const scout = await createBot({
     name: "Scout",
@@ -68,6 +84,7 @@ async function seed() {
     color: "#2f7df6",
     model: DEFAULT_MODEL,
     tools: { ...tools, codeMode: true },
+    agentConfig: seededAgentConfig("scout", true),
     approval: "ask",
     pinned: true,
   });
@@ -81,6 +98,7 @@ async function seed() {
     color: "#e0663d",
     model: DEFAULT_MODEL,
     tools: { ...tools, webSearch: false },
+    agentConfig: seededAgentConfig("quill", true),
     approval: "ask",
     pinned: false,
   });
@@ -94,6 +112,7 @@ async function seed() {
     color: "#1f9d6b",
     model: DEFAULT_MODEL,
     tools,
+    agentConfig: seededAgentConfig("atlas", true),
     approval: "ask",
     pinned: false,
   });
@@ -107,6 +126,21 @@ async function seed() {
     pinned: true,
   });
   writeFileSync(seedMarker, new Date().toISOString());
+}
+
+/** Add executable skill metadata to the original built-in bots on existing databases. */
+async function ensureBaseSeedAgentSkills(): Promise<void> {
+  const profiles = [
+    { handle: "scout", title: "Research", description: "Finds things out on the web and comes back with sourced answers." },
+    { handle: "quill", title: "Writing", description: "Turns notes and research into clear posts, docs and emails." },
+    { handle: "atlas", title: "Planning", description: "Breaks goals into steps, keeps track of decisions, and pulls in teammates." },
+  ];
+  const bots = await store.listBots();
+  for (const profile of profiles) {
+    const bot = bots.find((item) => item.handle === profile.handle && item.title === profile.title && item.description === profile.description);
+    if (!bot || bot.agentConfig) continue;
+    await store.saveBot({ ...bot, agentConfig: seededAgentConfig(profile.handle, bot.tools.memory) });
+  }
 }
 
 // ── bots ────────────────────────────────────────────────────────────────
@@ -309,44 +343,43 @@ async function seedPublicDemo(): Promise<void> {
   if (process.env.OPENCREWBOT_PUBLIC_DEMO !== "1") return;
 
   const marker = "public-demo-content-v1";
-  if (await store.getSetting<boolean>(marker)) return;
 
   const specs = [
     {
       id: "a9000001", name: "Spark", title: "Marketing Strategist",
       description: "Synthetic demo agent for market intelligence and campaign planning.",
       emoji: "📣", color: "#e47931",
-      skills: ["skill.market-research", "skill.competitor-analysis"]
+      skills: [...SEEDED_AGENT_EXECUTABLE_SKILLS.spark]
     },
     {
       id: "a9000002", name: "Forge", title: "Development Engineer",
       description: "Synthetic demo agent for code review and development planning.",
       emoji: "🛠️", color: "#5485e8",
-      skills: ["skill.code-review"]
+      skills: [...SEEDED_AGENT_EXECUTABLE_SKILLS.forge]
     },
     {
       id: "a9000003", name: "Cipher", title: "Business Analyst",
       description: "Synthetic demo agent for business metrics and structured data analysis.",
       emoji: "📊", color: "#9a70de",
-      skills: ["skill.data-analysis"]
+      skills: [...SEEDED_AGENT_EXECUTABLE_SKILLS.cipher]
     },
     {
       id: "a9000004", name: "Ledger", title: "Financial Analyst",
       description: "Synthetic demo agent for financial models and business forecasts.",
       emoji: "💹", color: "#299b82",
-      skills: ["skill.financial-modelling"]
+      skills: [...SEEDED_AGENT_EXECUTABLE_SKILLS.ledger]
     },
     {
       id: "a9000005", name: "Sentinel", title: "Quality Reviewer",
       description: "Synthetic demo agent for quality assurance and risk reviews.",
       emoji: "🛡️", color: "#6c83a3",
-      skills: ["skill.code-review"]
+      skills: [...SEEDED_AGENT_EXECUTABLE_SKILLS.sentinel]
     },
     {
       id: "a9000006", name: "Beacon", title: "Outreach Specialist",
       description: "Synthetic demo agent for lead qualification and outreach drafting.",
       emoji: "🎯", color: "#d65b7c",
-      skills: ["skill.lead-generation", "skill.email-drafting"]
+      skills: [...SEEDED_AGENT_EXECUTABLE_SKILLS.beacon]
     }
   ];
 
@@ -393,6 +426,8 @@ async function seedPublicDemo(): Promise<void> {
 
     await store.saveBot(bot);
   }
+
+  await ensurePublicDemoAgentSkills(specs.map((item) => ({ id: item.id, handle: item.name.toLowerCase(), skills: item.skills })));
 
   const bots = await store.listBots();
   const get = (name: string) => {
@@ -463,4 +498,20 @@ async function seedPublicDemo(): Promise<void> {
   }
 
   await store.setSetting(marker, true);
+}
+
+async function ensurePublicDemoAgentSkills(seeds: Array<{ id: string; handle: string; skills: string[] }>): Promise<void> {
+  const bots = await store.listBots();
+  for (const seed of seeds) {
+    const bot = bots.find((item) => item.id === seed.id || (item.handle === seed.handle && item.agentConfig?.templateId === "public-demo"));
+    if (!bot) continue;
+    const current = bot.agentConfig;
+    if (current?.skillIds.length === seed.skills.length && seed.skills.every((id) => current.skillIds.includes(id))) continue;
+    await store.saveBot({
+      ...bot,
+      agentConfig: current
+        ? { ...current, skillIds: [...seed.skills] }
+        : seededAgentConfig(seed.handle, bot.tools.memory, "public-demo"),
+    });
+  }
 }

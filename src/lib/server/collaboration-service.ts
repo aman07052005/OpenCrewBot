@@ -12,6 +12,8 @@ import { advanceSession, advanceAutomatically, assertAutomaticParticipants, auto
 import { COLLABORATION_LIMITS as L } from "./collaboration-protocol";
 import { publish } from "./bus";
 import { installRoomTemplates } from "./collaboration-templates";
+import { enabledReadToolCatalog } from "./mcp-servers";
+import { currentPublicDemoOwner } from "./public-demo";
 
 const RequestSchema = z.object({ instruction: z.string().trim().min(1).max(12_000), memberIds: z.array(z.string().min(1).max(200)).min(2).max(L.maxMembers), mode: z.enum(["mock", "live"]) }).strict();
 const DraftSchema = RequestSchema.extend({ plan: ChiefOfStaffPlanSchema }).strict();
@@ -38,9 +40,10 @@ async function roomMembers(roomId: string, ids: string[]): Promise<Bot[]> {
 async function requireLive(mode: "mock" | "live") {
   if (mode === "live" && !await hasConfiguredLiveProvider()) throw new Error("LIVE needs provider credentials authorized for this workspace. Add them in Models & usage, or select MOCK.");
 }
-function checkedPlan(draft: CollaborationDraft, members: Bot[]): ChiefOfStaffPlan {
+async function checkedPlan(draft: CollaborationDraft, members: Bot[]): Promise<ChiefOfStaffPlan> {
   if (draft.mode !== draft.plan.planningMode) throw new Error("Planning and execution mode must match.");
-  return validateChiefOfStaffPlan(draft.plan, members.map((b) => b.id));
+  const agents = discoverAgentCapabilities(members, { tavilyAvailable: keys.tavily(), mcpReadTools: await enabledReadToolCatalog() });
+  return validateChiefOfStaffPlan(draft.plan, agents);
 }
 export async function collaborationPlan(roomId: string, input: unknown) {
   return validated(async () => {
@@ -56,7 +59,7 @@ export async function newCollaboration(roomId: string, input: unknown) {
     const draft = DraftSchema.parse(input);
     const members = await roomMembers(roomId, draft.memberIds);
     await requireLive(draft.mode);
-    return createSession(await store.db(), roomId, { ...draft, plan: checkedPlan(draft, members) }, members);
+    return createSession(await store.db(), roomId, { ...draft, plan: await checkedPlan(draft, members) }, members);
   });
 }
 export async function roomCollaborations(roomId: string) {
@@ -108,12 +111,12 @@ export async function collaborationAction(roomId: string, id: string, input: unk
           if (!["pending", "awaiting_next", "running", "blocked"].includes(session.status)) throw new Error("Only an active or ready stage can enable automatic progression.");
           assertAutomaticParticipants(session.mode, members);
           await setAutomaticAdvance(client, id, true);
-          try { return await advanceAutomatically(client, await inspectCollaboration(roomId, id), members, startRun); }
+          try { return await advanceAutomatically(client, await inspectCollaboration(roomId, id), members, (runId) => startRun(runId, currentPublicDemoOwner())); }
           catch (e) { await setAutomaticAdvance(client, id, false, "Automatic progression stopped. Review the stage and resume manually."); throw e; }
         }
         case "start":
           if (session.status !== "pending") throw new Error("Only a pending stage can be started. Use the approval buttons for blocked tasks.");
-          await startRun(latest.run.id);
+          await startRun(latest.run.id, currentPublicDemoOwner());
           return inspectCollaboration(roomId, id);
         case "advance": return advanceSession(client, session, members);
         case "resume":
@@ -124,7 +127,7 @@ export async function collaborationAction(roomId: string, id: string, input: unk
           const draft = action.draft;
           if (draft.mode !== session.mode || [...draft.memberIds].sort().join("\0") !== [...session.memberIds].sort().join("\0")) throw new Error("A continuation must use the same members and execution mode.");
           await setAutomaticAdvance(client, id, false);
-          return continueSession(client, session, { ...draft, plan: checkedPlan(draft, members) }, members, action.revisionToken);
+          return continueSession(client, session, { ...draft, plan: await checkedPlan(draft, members) }, members, action.revisionToken);
         }
       }
     } finally { busy.delete(id); }
@@ -155,7 +158,7 @@ export async function tickAutomaticCollaborations(): Promise<void> {
       }
       const members = await roomMembers(roomId, session.memberIds);
       await requireLive(session.mode);
-      await advanceAutomatically(client, session, members, startRun);
+      await advanceAutomatically(client, session, members, (runId) => startRun(runId, currentPublicDemoOwner()));
     } catch {
       await setAutomaticAdvance(client, id, false, "Automatic progression stopped. Review the stage, participant settings and provider configuration before resuming.");
     } finally { busy.delete(id); }

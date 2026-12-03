@@ -10,6 +10,12 @@ import { approveExecutionTask, cancelExecutionRun, deterministicMockExecutor, ge
 import { advanceSession, advanceAutomatically, assertAutomaticParticipants, automaticSessionIds, beginRevision, discardRevision, setAutomaticAdvance, assertParticipants, closeSession, continueSession, createSession, getSession, listSessions, requestTasks, resumeSession } from "../src/lib/server/collaboration-store.ts";
 import { collaborationContext, readRequests, validRequest } from "../src/lib/server/collaboration-protocol.ts";
 import { buildExecutionPrompt, createMastraTaskExecutor } from "../src/lib/server/execution-task-executor.ts";
+import { discoverAgentCapabilities, planChiefOfStaff, validateChiefOfStaffPlan } from "../src/lib/server/chief-of-staff.ts";
+import { SEEDED_AGENT_EXECUTABLE_SKILLS } from "../src/lib/shared/seeded-agent-skills.ts";
+import { reassignChiefOfStaffTaskAgent } from "../src/lib/shared/collaboration.ts";
+import { EXECUTABLE_SKILL_IDS } from "../src/lib/shared/agent-skills.ts";
+import { executeSkill } from "../src/lib/server/skills.ts";
+import { withWorkspace } from "../src/lib/server/workspace-context.ts";
 
 // Real SQLite via Node's built-in driver. The tiny adapter implements the two
 // libSQL client operations used by the engine; production still uses libSQL.
@@ -54,6 +60,85 @@ async function settle(client, id, executor = deterministicMockExecutor, start = 
   assert.fail(`Run ${id} did not settle`);
 }
 const latest = (s) => s.rounds.at(-1).run;
+
+test("Market Intelligence MOCK plan saves, executes its skill, and completes after safe agent reassignment", async (t) => {
+  const client = await setup(t);
+  const marketMembers = [
+    { ...bot("scout", "Research"), name: "Scout", handle: "scout", description: "Finds things out on the web and comes back with sourced answers.", agentConfig: { skillIds: [...SEEDED_AGENT_EXECUTABLE_SKILLS.scout] } },
+    { ...bot("spark", "Marketing Strategist"), name: "Spark", handle: "spark", description: "Synthetic demo agent for market intelligence and campaign planning.", agentConfig: { skillIds: [...SEEDED_AGENT_EXECUTABLE_SKILLS.spark] } },
+    { ...bot("cipher", "Business Analyst"), name: "Cipher", handle: "cipher", description: "Synthetic demo agent for business metrics and structured data analysis.", agentConfig: { skillIds: [...SEEDED_AGENT_EXECUTABLE_SKILLS.cipher] } },
+  ];
+  const capabilities = discoverAgentCapabilities(marketMembers);
+  const instruction = "Analyse the market for an AI-powered university recruitment platform. Identify competitors, potential customers and recommend a marketing strategy.";
+  const generated = await planChiefOfStaff({ instruction, planningMode: "mock" }, { agents: capabilities });
+  for (const task of generated.tasks) {
+    if (!task.skillId) continue;
+    assert.ok(EXECUTABLE_SKILL_IDS.includes(task.skillId));
+    assert.ok(capabilities.find((agent) => agent.id === task.agentId).skillIds.includes(task.skillId));
+  }
+
+  const skillTask = generated.tasks.find((task) => task.skillId);
+  assert.ok(skillTask, "the requested market-analysis plan should exercise an enabled registered skill");
+  const replacementAgent = marketMembers.find((member) => !member.agentConfig.skillIds.includes(skillTask.skillId));
+  assert.ok(replacementAgent);
+  const reassigned = reassignChiefOfStaffTaskAgent(skillTask, replacementAgent.id, replacementAgent.agentConfig.skillIds);
+  assert.equal(reassigned.agentId, replacementAgent.id);
+  assert.equal(reassigned.skillId, undefined);
+  assert.equal(reassigned.skillInput, undefined);
+  const reassignedPlan = validateChiefOfStaffPlan({ ...generated, tasks: generated.tasks.map((task) => task.key === skillTask.key ? reassigned : task) }, capabilities);
+  assert.equal(reassignedPlan.tasks.find((task) => task.key === skillTask.key).agentId, replacementAgent.id);
+  const plan = validateChiefOfStaffPlan(generated, capabilities);
+
+  let session = await createSession(client, "market-intelligence", {
+    instruction,
+    mode: "mock",
+    memberIds: marketMembers.map((member) => member.id),
+    plan,
+  }, marketMembers);
+  assert.equal(session.status, "pending");
+  assert.equal(session.plan.tasks.find((task) => task.key === skillTask.key).agentId, skillTask.agentId);
+  const persistedSkillTask = latest(session).tasks.find((task) => task.input?.skillId === skillTask.skillId);
+  assert.ok(persistedSkillTask, "saved collaboration work must carry its approved skill into execution");
+
+  const mockExecutor = { retrySafety: "never", execute: async (task) => {
+    const input = task.input && typeof task.input === "object" ? task.input : {};
+    return typeof input.skillId === "string" ? executeSkill(input.skillId, input.skillInput, "mock") : { text: `Completed ${task.title}.`, simulated: true };
+  } };
+  await settle(client, latest(session).id, mockExecutor);
+  session = await getSession(client, session.id);
+  assert.equal(session.status, "awaiting_next");
+  assert.equal(latest(session).tasks.find((task) => task.input?.skillId === skillTask.skillId).output.skillId, skillTask.skillId);
+  session = await advanceSession(client, session, marketMembers);
+  assert.equal(session.rounds.at(-1).phase, "review");
+  await settle(client, latest(session).id, mockExecutor);
+  session = await advanceSession(client, await getSession(client, session.id), marketMembers);
+  assert.equal(session.rounds.at(-1).phase, "final");
+  await settle(client, latest(session).id, mockExecutor);
+  session = await getSession(client, session.id);
+  assert.equal(session.status, "completed");
+  assert.match(session.finalDeliverable.text, /Consolidate reviewed deliverable/);
+});
+
+test("public collaboration rounds keep execution runs scoped to the visitor workspace", async (t) => {
+  const client = await setup(t);
+  const previousPublic = process.env.OPENCREWBOT_PUBLIC_DEMO;
+  process.env.OPENCREWBOT_PUBLIC_DEMO = "1";
+  t.after(() => {
+    if (previousPublic === undefined) delete process.env.OPENCREWBOT_PUBLIC_DEMO;
+    else process.env.OPENCREWBOT_PUBLIC_DEMO = previousPublic;
+  });
+  const visitor = { id: "visitor-market-smoke", dataDir: "C:/unused/test-workspace" };
+  await withWorkspace(visitor, async () => {
+    let session = await createSession(client, "room-1", draft, members);
+    let owner = await client.execute({ sql: "SELECT public_demo_owner FROM execution_runs WHERE id=?", args: [latest(session).id] });
+    assert.equal(owner.rows[0].public_demo_owner, visitor.id);
+    await settle(client, latest(session).id);
+    session = await getSession(client, session.id);
+    session = await advanceSession(client, session, members);
+    owner = await client.execute({ sql: "SELECT public_demo_owner FROM execution_runs WHERE id=?", args: [latest(session).id] });
+    assert.equal(owner.rows[0].public_demo_owner, visitor.id);
+  });
+});
 
 test("collaboration schema preserves tables and participants must be distinct existing room members", async (t) => {
   const client = await setup(t);

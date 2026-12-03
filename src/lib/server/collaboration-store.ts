@@ -4,6 +4,7 @@ import type { Bot, ChiefOfStaffPlan, ExecutionMode, ExecutionRun, ExecutionTask,
 import type { CollaborationDraft, CollaborationMessage, CollaborationPhase, CollaborationSession } from "../shared/collaboration";
 import { createExecutionRun, getExecutionRun } from "./execution-engine.ts";
 import { COLLABORATION_LIMITS as L, collaborationContext, outputText, readRequests, requestKey, validRequest, type CollaborationContext } from "./collaboration-protocol.ts";
+import { currentPublicDemoOwner } from "./public-demo.ts";
 
 const now = () => new Date().toISOString();
 const allTasks = (s: CollaborationSession) => s.rounds.flatMap((r) => r.run.tasks ?? []);
@@ -30,13 +31,14 @@ function priorResults(session: CollaborationSession | null): CollaborationContex
     taskId: t.id, agentId: t.agentId, title: t.title, text: outputText(t.output).slice(0, 3000),
   })) : [];
 }
-function taskInput(args: { key: string; title: string; agentId: string; instructions: string; objective: string; rationale: string; phase: CollaborationPhase; members: Bot[]; prior: CollaborationContext["prior"]; request?: CollaborationContext["request"]; dependsOn?: string[]; allowRequests?: boolean; requiresApproval?: boolean }): ExecutionTaskInput {
-  const { key, title, agentId, instructions, objective, rationale, phase, members, prior, request, dependsOn, allowRequests, requiresApproval } = args;
+function taskInput(args: { key: string; title: string; agentId: string; instructions: string; objective: string; rationale: string; phase: CollaborationPhase; members: Bot[]; prior: CollaborationContext["prior"]; request?: CollaborationContext["request"]; dependsOn?: string[]; allowRequests?: boolean; requiresApproval?: boolean; skillId?: string; skillInput?: unknown }): ExecutionTaskInput {
+  const { key, title, agentId, instructions, objective, rationale, phase, members, prior, request, dependsOn, allowRequests, requiresApproval, skillId, skillInput } = args;
   return { key, title, agentId, dependsOn: dependsOn ?? [], requiresApproval: requiresApproval ?? false, maxAttempts: L.maxAttempts, timeoutMs: L.timeoutMs,
-    input: { instructions, originalInstruction: objective, planningRationale: rationale, finalConsolidation: phase === "final", collaboration: { phase, members: members.map((b) => ({ id: b.id, name: b.name })), prior, request, allowRequests: Boolean(allowRequests) } satisfies CollaborationContext } };
+    ...(skillId ? { skillId, skillInput } : {}),
+    input: { instructions, originalInstruction: objective, planningRationale: rationale, finalConsolidation: phase === "final", ...(skillId ? { skillId, skillInput } : {}), collaboration: { phase, members: members.map((b) => ({ id: b.id, name: b.name })), prior, request, allowRequests: Boolean(allowRequests) } satisfies CollaborationContext } };
 }
 function plannedWork(plan: ChiefOfStaffPlan, instruction: string, members: Bot[], session: CollaborationSession | null, phase: "work" | "continuation") {
-  return plan.tasks.filter((t) => !t.isFinalConsolidation).map((t) => taskInput({ key: t.key, title: t.title, agentId: t.agentId, instructions: t.instructions, objective: instruction, rationale: t.rationale, phase, members, prior: priorResults(session), dependsOn: t.dependsOn, allowRequests: phase === "work" }));
+  return plan.tasks.filter((t) => !t.isFinalConsolidation).map((t) => taskInput({ key: t.key, title: t.title, agentId: t.agentId, instructions: t.instructions, objective: instruction, rationale: t.rationale, phase, members, prior: priorResults(session), dependsOn: t.dependsOn, allowRequests: phase === "work", skillId: t.skillId, skillInput: t.skillInput }));
 }
 function link(id: string, ordinal: number, phase: CollaborationPhase, instruction: string, runId: string): InStatement {
   return { sql: "INSERT INTO collaboration_rounds(session_id,ordinal,phase,run_id,instruction) VALUES (?,?,?,?,?)", args: [id, ordinal, phase, runId, instruction] };
@@ -51,7 +53,7 @@ export async function createSession(client: Client, roomId: string, draft: Colla
   await createExecutionRun(client, runInput(draft.mode, "work", draft.instruction, tasks), (runId) => [
     { sql: "INSERT INTO collaboration_sessions(id,room_id,objective,member_ids,mode,plan_json,created_at) VALUES (?,?,?,?,?,?,?)", args: [id, roomId, draft.instruction, JSON.stringify(draft.memberIds), draft.mode, JSON.stringify(draft.plan), createdAt] },
     link(id, 0, "work", draft.instruction, runId),
-  ]);
+  ], currentPublicDemoOwner());
   return (await getSession(client, id))!;
 }
 
@@ -164,7 +166,7 @@ async function append(client: Client, session: CollaborationSession, phase: Coll
     ...(revisionToken ? [{ sql: "INSERT INTO collaboration_revision_submissions(session_id,token,submitted_at) VALUES (?,?,?)", args: [session.id, revisionToken, now()] }] : []),
     link(session.id, session.rounds.length, phase, instruction, runId),
     ...(plan ? [{ sql: "UPDATE collaboration_sessions SET plan_json=? WHERE id=?", args: [JSON.stringify(plan), session.id] }] : []),
-  ]);
+  ], currentPublicDemoOwner());
   return (await getSession(client, session.id))!;
 }
 export async function advanceSession(client: Client, session: CollaborationSession, members: Bot[]) {

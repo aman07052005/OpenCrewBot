@@ -11,6 +11,7 @@ import { createBotRecord } from "../src/lib/server/bot-creation.ts";
 import { createAgentFactoryService } from "../src/lib/server/agent-factory-service.ts";
 import { generateAgentFactoryDraft } from "../src/lib/server/agent-factory.ts";
 import { WORKFORCE_TEMPLATES } from "../src/lib/shared/agent-factory-templates.ts";
+import { EXECUTABLE_SKILL_IDS } from "../src/lib/shared/agent-skills.ts";
 
 const DEFAULT_MODEL = "MiniMaxAI/MiniMax-M3";
 const models = [{ id: DEFAULT_MODEL, label: "MiniMax M3" }];
@@ -189,11 +190,15 @@ test("factory save persists the agent, initializes Markdown memory, and enables 
   assert.equal(records.length, 1);
   assert.equal(records[0].id, saved.id);
   assert.equal(records[0].agentConfig.source, "factory");
+  assert.ok(records[0].agentConfig.skillIds.includes("skill.financial-analysis"), "legacy profile tags remain stored on the agent");
   assert.equal(records[0].approval, "ask");
   assert.equal(readFileSync(join(root, "workspaces", saved.id, "MEMORY.md"), "utf8"), `# ${saved.name}'s memory\n\n`);
   assert.equal(eventCount(), 1);
   const discovered = discoverAgentCapabilities(records, { tavilyAvailable: false });
-  assert.ok(discovered.some((agent) => agent.id === saved.id && agent.skillIds.includes("skill.financial-analysis")));
+  const discoveredAgent = discovered.find((agent) => agent.id === saved.id);
+  assert.ok(discoveredAgent);
+  assert.ok(discoveredAgent.skillIds.every((skillId) => EXECUTABLE_SKILL_IDS.includes(skillId)));
+  assert.ok(!discoveredAgent.skillIds.includes("skill.financial-analysis"), "legacy profile tags are excluded from executable planner skills");
 });
 
 test("saved agent configuration and Markdown memory survive an application process restart", async (t) => {
