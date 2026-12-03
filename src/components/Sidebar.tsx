@@ -209,6 +209,7 @@ export function Sidebar() {
   const [searching, setSearching] = useState(false);
   const [newMenu, setNewMenu] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const publicDemo = state.status?.publicDemo === true;
 
   useEffect(() => {
     if (searching) searchRef.current?.focus();
@@ -236,7 +237,7 @@ export function Sidebar() {
         <IconButton label="Hide sidebar" onClick={() => setSidebarOpen(false)} className="mr-auto hidden md:inline-flex">
           <PanelLeft size={18} />
         </IconButton>
-        <IconButton
+        {!publicDemo && <IconButton
           label="Search"
           onClick={() => {
             setSearching((s) => !s);
@@ -245,8 +246,8 @@ export function Sidebar() {
           className={clsx("bg-raised", searching && "bg-raised-2 text-ink")}
         >
           <Search size={17} />
-        </IconButton>
-        <div className="relative">
+        </IconButton>}
+        {!publicDemo && <div className="relative">
           <IconButton label="New bot or room" onClick={() => setNewMenu((v) => !v)} className="bg-raised">
             <Plus size={19} />
           </IconButton>
@@ -260,7 +261,7 @@ export function Sidebar() {
               ]}
             />
           )}
-        </div>
+        </div>}
       </header>
 
       <div className="flex flex-col items-center pt-1 pb-5">
@@ -280,16 +281,16 @@ export function Sidebar() {
         Executions
       </button>
 
-      <button onClick={openSkills} aria-current={state.view === "skills" ? "page" : undefined} className={clsx("mx-3 mb-2 flex h-10 items-center gap-2.5 rounded-xl px-3 text-left text-[14px] font-medium transition-colors", state.view === "skills" ? "bg-active text-ink" : "text-mute hover:bg-hover hover:text-ink")}>
+      {!publicDemo && <button onClick={openSkills} aria-current={state.view === "skills" ? "page" : undefined} className={clsx("mx-3 mb-2 flex h-10 items-center gap-2.5 rounded-xl px-3 text-left text-[14px] font-medium transition-colors", state.view === "skills" ? "bg-active text-ink" : "text-mute hover:bg-hover hover:text-ink")}>
         <Wrench size={17} /> Skills manager
-      </button>
-      <button onClick={openApprovals} aria-current={state.view === "approvals" ? "page" : undefined} className={clsx("mx-3 mb-2 flex h-10 items-center gap-2.5 rounded-xl px-3 text-left text-[14px] font-medium transition-colors", state.view === "approvals" ? "bg-active text-ink" : "text-mute hover:bg-hover hover:text-ink")}><ClipboardCheck size={17} /> Approvals</button>
-      <button onClick={openSchedules} aria-current={state.view === "schedules" ? "page" : undefined} className={clsx("mx-3 mb-2 flex h-10 items-center gap-2.5 rounded-xl px-3 text-left text-[14px] font-medium transition-colors", state.view === "schedules" ? "bg-active text-ink" : "text-mute hover:bg-hover hover:text-ink")}><CalendarClock size={17} /> Schedules</button>
-      <button onClick={openModels} aria-current={state.view === "models" ? "page" : undefined} className={clsx("mx-3 mb-2 flex h-10 items-center gap-2.5 rounded-xl px-3 text-left text-[14px] font-medium transition-colors", state.view === "models" ? "bg-active text-ink" : "text-mute hover:bg-hover hover:text-ink")}><Cpu size={17} /> Models & usage</button>
+      </button>}
+      {!publicDemo && <button onClick={openApprovals} aria-current={state.view === "approvals" ? "page" : undefined} className={clsx("mx-3 mb-2 flex h-10 items-center gap-2.5 rounded-xl px-3 text-left text-[14px] font-medium transition-colors", state.view === "approvals" ? "bg-active text-ink" : "text-mute hover:bg-hover hover:text-ink")}><ClipboardCheck size={17} /> Approvals</button>}
+      {!publicDemo && <button onClick={openSchedules} aria-current={state.view === "schedules" ? "page" : undefined} className={clsx("mx-3 mb-2 flex h-10 items-center gap-2.5 rounded-xl px-3 text-left text-[14px] font-medium transition-colors", state.view === "schedules" ? "bg-active text-ink" : "text-mute hover:bg-hover hover:text-ink")}><CalendarClock size={17} /> Schedules</button>}
+      {!publicDemo && <button onClick={openModels} aria-current={state.view === "models" ? "page" : undefined} className={clsx("mx-3 mb-2 flex h-10 items-center gap-2.5 rounded-xl px-3 text-left text-[14px] font-medium transition-colors", state.view === "models" ? "bg-active text-ink" : "text-mute hover:bg-hover hover:text-ink")}><Cpu size={17} /> Models & usage</button>}
 
-      <button onClick={() => setPanel({ kind: "memory" })} className="mx-3 mb-2 flex h-10 items-center gap-2.5 rounded-xl px-3 text-left text-[14px] font-medium text-mute hover:bg-hover hover:text-ink"><NotebookPen size={17} /> Memory manager</button>
+      {!publicDemo && <button onClick={() => setPanel({ kind: "memory" })} className="mx-3 mb-2 flex h-10 items-center gap-2.5 rounded-xl px-3 text-left text-[14px] font-medium text-mute hover:bg-hover hover:text-ink"><NotebookPen size={17} /> Memory manager</button>}
 
-      {searching && (
+      {!publicDemo && searching && (
         <div className="px-3 pb-2">
           <label className="flex h-10 items-center gap-2 rounded-full bg-raised px-3.5 ring-1 ring-line focus-within:ring-2 focus-within:ring-accent">
             <Search size={15} className="text-faint" aria-hidden />
@@ -313,15 +314,12 @@ export function Sidebar() {
 
       <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pb-4">
         {!state.loaded && <p className="px-3 py-6 text-sm text-mute">Loading…</p>}
-        {rows.map((row) => (
+        {!publicDemo && rows.map((row) => (
           <RowItem key={`${row.kind}:${row.id}`} row={row} />
         ))}
-        {state.loaded && rows.length === 0 && (
-          <p className="px-3 py-6 text-center text-sm text-mute">{query ? "Nothing matches." : "No bots yet. Press + to make one."}</p>
-        )}
       </ul>
 
-      <SidebarFooter />
+      {publicDemo ? <div className="mt-auto border-t border-line px-5 py-4 text-[12px] text-mute">Public demo · MOCK workflows</div> : <SidebarFooter />}
     </nav>
   );
 }

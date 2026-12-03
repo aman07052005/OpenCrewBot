@@ -21,20 +21,37 @@ import type { ActionRequest } from "@/lib/shared/types";
 import { enabledReadToolCatalog } from "./mcp-servers.ts";
 import { expireActions } from "./approval-service.ts";
 import { validateSkillInput } from "./skills.ts";
+import { requirePublicDemoOwner } from "./public-demo";
+import { assertPublicDemoOpenRunCapacity, reservePublicDemoRun } from "./public-demo-limits";
 
 function engineError(error: unknown): never {
   throw new InputError(error instanceof Error ? error.message : "Invalid execution request.");
 }
 
-export async function createRun(input: CreateExecutionRunInput) {
-  const executionMode = (input?.executionMode ?? configuredExecutionMode()) as ExecutionMode;
+export async function createRun(input: CreateExecutionRunInput, publicDemoOwner?: string) {
+  const publicDemo = process.env.OPENCREWBOT_PUBLIC_DEMO === "1";
+  if (publicDemo && !publicDemoOwner) throw new InputError("A public demo visitor session is required.");
+  if (publicDemo && (!input || !Array.isArray(input.tasks) || input.tasks.length > 8 || input.concurrencyLimit !== undefined && input.concurrencyLimit > 2)) {
+    throw new InputError("Public demo runs are limited to eight tasks and two concurrent tasks.");
+  }
+  const executionMode = (publicDemo ? "mock" : input?.executionMode ?? configuredExecutionMode()) as ExecutionMode;
   const bots = await listBots();
   const botIds = new Set(bots.map((bot) => bot.id));
   for (const task of input?.tasks ?? []) {
     if (!botIds.has(task.agentId)) throw new InputError(`Task ${task.key} refers to an unknown bot: ${task.agentId}.`);
+    if (publicDemo) {
+      const assigned = bots.find((bot) => bot.id === task.agentId)!;
+      if (!["scout", "quill", "atlas"].includes(assigned.handle)) throw new InputError("Public demo workflows can use only the seeded Scout, Quill, and Atlas agents.");
+      if (!task.skillId || task.externalAction) throw new InputError("Public demo tasks must use a registered deterministic skill; external actions are disabled.");
+      if (task.input && typeof task.input === "object" && "externalAction" in task.input) throw new InputError("External actions are disabled in public demo mode.");
+      if (task.maxAttempts !== undefined && task.maxAttempts > 2) throw new InputError("Public demo tasks allow at most two attempts.");
+      if (task.timeoutMs !== undefined && task.timeoutMs > 30_000) throw new InputError("Public demo task timeouts are limited to 30 seconds.");
+      if (input.planningMode === "live") throw new InputError("Live planning is disabled in public demo mode.");
+    }
     if (task.skillId) {
       if (!EXECUTABLE_SKILL_IDS.includes(task.skillId as never)) throw new InputError(`Task ${task.key} refers to an unknown skill.`);
-      if (!bots.find((bot) => bot.id === task.agentId)?.agentConfig?.skillIds.includes(task.skillId)) throw new InputError(`Task ${task.key} assigns a skill disabled for its agent.`);
+      const assigned = bots.find((bot) => bot.id === task.agentId)!;
+      if (!assigned.agentConfig?.skillIds.includes(task.skillId) && !(publicDemo && ["scout", "quill", "atlas"].includes(assigned.handle))) throw new InputError(`Task ${task.key} assigns a skill disabled for its agent.`);
       try { validateSkillInput(task.skillId as never, task.skillInput); } catch (error) { throw new InputError(`Task ${task.key} has invalid skill input: ${error instanceof Error ? error.message : "validation failed"}.`); }
       task.input = { ...(task.input && typeof task.input === "object" ? task.input as Record<string, unknown> : {}), skillId: task.skillId, skillInput: task.skillInput };
     }
@@ -50,7 +67,11 @@ export async function createRun(input: CreateExecutionRunInput) {
   }
   try {
     const client = await db();
-    const run = await createExecutionRun(client, { ...input, executionMode });
+    if (publicDemo) {
+      await assertPublicDemoOpenRunCapacity(client);
+      await reservePublicDemoRun(client, publicDemoOwner!);
+    }
+    const run = await createExecutionRun(client, { ...input, executionMode, ...(publicDemo ? { concurrencyLimit: Math.min(input.concurrencyLimit ?? 2, 2) } : {}) }, undefined, publicDemo ? publicDemoOwner : undefined);
     await prepareExecutionActions(client, run, bots);
     return (await getExecutionRun(client, run.id))!;
   } catch (error) {
@@ -117,9 +138,10 @@ export async function tickExpiredExecutionActions(): Promise<void> {
   for (const action of await expireActions(client)) await synchronizeActionExecution(action);
 }
 
-export async function runs(limit: number, offset = 0, before?: { createdAt: string; id: string }) {
+export async function runs(limit: number, offset = 0, before?: { createdAt: string; id: string }, publicDemoOwner?: string) {
+  publicDemoOwner = requirePublicDemoOwner(publicDemoOwner);
   const client = await db();
-  const items = await listExecutionRuns(client, limit, offset, before);
+  const items = await listExecutionRuns(client, limit, offset, before, publicDemoOwner);
   if (!items.length) return items;
   const counts = await client.execute({
     sql: `SELECT run_id,status,COUNT(*) AS n FROM execution_tasks
@@ -139,15 +161,17 @@ export async function runs(limit: number, offset = 0, before?: { createdAt: stri
   });
 }
 
-export async function inspectRun(id: string) {
-  const run = await getExecutionRun(await db(), id);
+export async function inspectRun(id: string, publicDemoOwner?: string) {
+  publicDemoOwner = requirePublicDemoOwner(publicDemoOwner);
+  const run = await getExecutionRun(await db(), id, publicDemoOwner);
   if (!run) throw new InputError("Execution run not found.");
   return run;
 }
 
-export async function startRun(id: string) {
+export async function startRun(id: string, publicDemoOwner?: string) {
+  publicDemoOwner = requirePublicDemoOwner(publicDemoOwner);
   const client = await db();
-  const existing = await getExecutionRun(client, id);
+  const existing = await getExecutionRun(client, id, publicDemoOwner);
   if (!existing) throw new InputError("Execution run not found.");
   requireLiveKey(existing.executionMode);
   const run = await startExecutionRun(client, id, executionTaskExecutor(existing.executionMode));
@@ -156,9 +180,10 @@ export async function startRun(id: string) {
   return run;
 }
 
-export async function approveTask(runId: string, taskId: string) {
+export async function approveTask(runId: string, taskId: string, publicDemoOwner?: string) {
+  publicDemoOwner = requirePublicDemoOwner(publicDemoOwner);
   const client = await db();
-  const run = await getExecutionRun(client, runId);
+  const run = await getExecutionRun(client, runId, publicDemoOwner);
   if (!run) throw new InputError("Execution run not found.");
   requireLiveKey(run.executionMode);
   const task = await approveExecutionTask(client, runId, taskId, executionTaskExecutor(run.executionMode));
@@ -166,9 +191,10 @@ export async function approveTask(runId: string, taskId: string) {
   return task;
 }
 
-export async function rejectTask(runId: string, taskId: string) {
+export async function rejectTask(runId: string, taskId: string, publicDemoOwner?: string) {
+  publicDemoOwner = requirePublicDemoOwner(publicDemoOwner);
   const client = await db();
-  const run = await getExecutionRun(client, runId);
+  const run = await getExecutionRun(client, runId, publicDemoOwner);
   if (!run) throw new InputError("Execution run not found.");
   const task = await rejectExecutionTask(client, runId, taskId, executionTaskExecutor(run.executionMode));
   if (!task) throw new InputError("Task is not awaiting approval in this execution run.");
@@ -179,8 +205,10 @@ function requireLiveKey(mode: ExecutionMode): void {
   if (mode === "live" && isMock()) throw new InputError("This run is configured for live execution. Configure an owner-selected live provider and restart; mock output will not be substituted.");
 }
 
-export async function cancelRun(id: string) {
+export async function cancelRun(id: string, publicDemoOwner?: string) {
+  publicDemoOwner = requirePublicDemoOwner(publicDemoOwner);
   const client = await db();
+  if (publicDemoOwner && !await getExecutionRun(client, id, publicDemoOwner)) throw new InputError("Execution run not found.");
   const cancelled = await cancelExecutionRun(client, id);
   if (!cancelled) {
     const run = await getExecutionRun(client, id);

@@ -89,6 +89,7 @@ export function reducer(state: AppState, action: Action): AppState {
         ...state,
         loaded: true,
         status: action.status,
+        view: action.status.publicDemo ? "executions" : state.view,
         bots: action.bots,
         rooms: action.rooms,
         models: action.models,

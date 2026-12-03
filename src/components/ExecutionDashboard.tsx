@@ -75,6 +75,7 @@ function RunRow({ run, selected, onSelect }: { run: ExecutionRun; selected: bool
 
 export function ExecutionDashboard({ initialRunId = null }: { initialRunId?: string | null } = {}) {
   const { state, open, toast } = useApp();
+  const publicDemo = state.status?.publicDemo === true;
   const [runs, setRuns] = useState<ExecutionRun[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(initialRunId);
   const [detail, setDetail] = useState<ExecutionRun | null>(null);
@@ -219,7 +220,7 @@ export function ExecutionDashboard({ initialRunId = null }: { initialRunId?: str
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Button variant="ghost" size="sm" onClick={() => setRefreshVersion((version) => version + 1)} title="Refresh executions"><RefreshCw size={14} /> Refresh</Button>
-          <Button variant="ghost" size="sm" onClick={() => setShowChiefOfStaff(true)}><Sparkles size={14} /> Plan with Chief of Staff</Button>
+          {!publicDemo && <Button variant="ghost" size="sm" onClick={() => setShowChiefOfStaff(true)}><Sparkles size={14} /> Plan with Chief of Staff</Button>}
           <Button variant="primary" size="sm" onClick={() => setShowCreate(true)}><Plus size={15} /> New run</Button>
         </div>
       </header>
@@ -270,8 +271,8 @@ export function ExecutionDashboard({ initialRunId = null }: { initialRunId?: str
         </div>
       </div>
 
-      {showCreate && <CreateRunDrawer bots={state.bots} onClose={() => setShowCreate(false)} onCreate={createRun} />}
-      {showChiefOfStaff && <ChiefOfStaffDrawer bots={state.bots} onClose={() => setShowChiefOfStaff(false)} onCreate={createChiefOfStaffRun} />}
+      {showCreate && <CreateRunDrawer bots={state.bots} publicDemo={publicDemo} onClose={() => setShowCreate(false)} onCreate={createRun} />}
+      {showChiefOfStaff && !publicDemo && <ChiefOfStaffDrawer bots={state.bots} onClose={() => setShowChiefOfStaff(false)} onCreate={createChiefOfStaffRun} />}
     </section>
   );
 }
@@ -402,16 +403,27 @@ function newTaskKey() {
   return `task-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function CreateRunDrawer({ bots, onClose, onCreate }: { bots: Bot[]; onClose: () => void; onCreate: (input: CreateExecutionRunInput) => Promise<void> }) {
-  const [name, setName] = useState("");
+const PUBLIC_DEMO_SAMPLE_INPUT = JSON.stringify({
+  records: [
+    { region: "North", product: "A", revenue: 12000 },
+    { region: "North", product: "B", revenue: 9000 },
+    { region: "South", product: "A", revenue: 15000 },
+    { region: "South", product: "B", revenue: 11000 },
+  ],
+  groupBy: "region",
+  valueColumn: "revenue",
+}, null, 2);
+
+function CreateRunDrawer({ bots, publicDemo = false, onClose, onCreate }: { bots: Bot[]; publicDemo?: boolean; onClose: () => void; onCreate: (input: CreateExecutionRunInput) => Promise<void> }) {
+  const [name, setName] = useState(publicDemo ? "Synthetic sales analysis" : "");
   const [mode, setMode] = useState<ExecutionMode>("mock");
-  const [concurrency, setConcurrency] = useState("3");
-  const [tasks, setTasks] = useState<DraftTask[]>(() => [{ key: newTaskKey(), title: "", agentId: "", input: "", dependsOn: [], requiresApproval: false, kind: "agent" }]);
+  const [concurrency, setConcurrency] = useState(publicDemo ? "2" : "3");
+  const [tasks, setTasks] = useState<DraftTask[]>(() => [{ key: newTaskKey(), title: publicDemo ? "Group synthetic sales by region" : "", agentId: bots.find((bot) => bot.handle === "atlas")?.id ?? bots[0]?.id ?? "", input: publicDemo ? PUBLIC_DEMO_SAMPLE_INPUT : "", dependsOn: [], requiresApproval: false, kind: publicDemo ? "skill" : "agent", selectedSkill: publicDemo ? "skill.data-analysis" : undefined }]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const updateTask = (index: number, patch: Partial<DraftTask>) => setTasks((current) => current.map((task, i) => i === index ? { ...task, ...patch } : task));
-  const addTask = () => setTasks((current) => [...current, { key: newTaskKey(), title: "", agentId: bots[0]?.id ?? "", input: "", dependsOn: [], requiresApproval: false, kind: "agent" }]);
+  const addTask = () => setTasks((current) => [...current, { key: newTaskKey(), title: "", agentId: bots[0]?.id ?? "", input: "", dependsOn: [], requiresApproval: false, kind: publicDemo ? "skill" : "agent", selectedSkill: publicDemo ? EXECUTABLE_SKILL_IDS[0] : undefined }]);
   const removeTask = (index: number) => setTasks((current) => {
     const removedKey = current[index]?.key;
     return current.filter((_, i) => i !== index).map((task) => ({ ...task, dependsOn: task.dependsOn.filter((key) => key !== removedKey) }));
@@ -458,21 +470,22 @@ function CreateRunDrawer({ bots, onClose, onCreate }: { bots: Bot[]; onClose: ()
       footer={<><Button onClick={onClose} disabled={saving}>Close</Button><Button form="execution-create-form" type="submit" variant="primary" disabled={saving || !bots.length}>{saving ? "Creating…" : "Create run"}</Button></>}
     >
       <form id="execution-create-form" onSubmit={(event) => void submit(event)} className="space-y-5">
+        {publicDemo && <p className="rounded-xl bg-ok/10 px-3 py-2.5 text-[12px] leading-relaxed text-ok">Preconfigured MOCK workflow using a small synthetic sales table. Runs locally with deterministic output.</p>}
         <Field label="Run name"><input className={inputClass} value={name} onChange={(event) => setName(event.target.value)} maxLength={300} placeholder="A short name for this work" required /></Field>
-        <Segmented value={mode} onChange={setMode} options={[
+        {!publicDemo && <Segmented value={mode} onChange={setMode} options={[
           { value: "mock", label: "MOCK · SIMULATED", hint: "Deterministic local output; no model call." },
           { value: "live", label: "LIVE MODEL", hint: "Uses the assigned bot's configured model." },
-        ]} />
-        {mode === "live" && <p className="rounded-xl bg-warn/10 px-3 py-2.5 text-[11px] leading-relaxed text-warn">Agent-instruction tasks may call the configured model. Explicit GitHub/MCP task types use only their registered read-only operation and persistent approval policy; raw external tools remain unavailable.</p>}
-        <Field label="Maximum concurrent tasks" hint="Between 1 and 32 tasks can run at once."><input className={inputClass} type="number" min={1} max={32} value={concurrency} onChange={(event) => setConcurrency(event.target.value)} /></Field>
+        ]} />}
+        {!publicDemo && mode === "live" && <p className="rounded-xl bg-warn/10 px-3 py-2.5 text-[11px] leading-relaxed text-warn">Agent-instruction tasks may call the configured model. Explicit GitHub/MCP task types use only their registered read-only operation and persistent approval policy; raw external tools remain unavailable.</p>}
+        {!publicDemo && <Field label="Maximum concurrent tasks" hint="Between 1 and 32 tasks can run at once."><input className={inputClass} type="number" min={1} max={32} value={concurrency} onChange={(event) => setConcurrency(event.target.value)} /></Field>}
         <div className="space-y-3">
-          <div className="flex items-center justify-between"><h3 className="text-[13px] font-semibold">Tasks</h3><Button size="sm" onClick={addTask}><Plus size={13} /> Add task</Button></div>
+          <div className="flex items-center justify-between"><h3 className="text-[13px] font-semibold">Tasks</h3><Button size="sm" onClick={addTask} disabled={publicDemo && tasks.length >= 8}><Plus size={13} /> Add task</Button></div>
           {tasks.map((task, index) => (
             <fieldset key={task.key} className="space-y-3 rounded-2xl bg-raised p-3.5 ring-1 ring-line">
               <div className="flex items-center justify-between"><legend className="text-[12px] font-semibold">Task {index + 1}</legend>{tasks.length > 1 && <button type="button" onClick={() => removeTask(index)} className="text-[11px] text-danger hover:underline">Remove</button>}</div>
               <Field label="Task title"><input className={inputClass} value={task.title} onChange={(event) => updateTask(index, { title: event.target.value })} maxLength={300} placeholder="What should this agent do?" /></Field>
               <Field label="Assigned agent"><select className={inputClass} value={task.agentId} onChange={(event) => updateTask(index, { agentId: event.target.value })}><option value="">Choose an existing agent</option>{bots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name} · {bot.title || bot.model}</option>)}</select></Field>
-              <Field label="Execution type"><select className={inputClass} value={task.kind} onChange={(event) => updateTask(index, { kind: event.target.value as DraftTask["kind"], input: "", selectedSkill: undefined })}><option value="agent">Agent instruction</option><option value="skill">Registered local skill</option><option value="github">GitHub public read</option><option value="mcp">Owner-enabled MCP read</option></select></Field>
+              {!publicDemo && <Field label="Execution type"><select className={inputClass} value={task.kind} onChange={(event) => updateTask(index, { kind: event.target.value as DraftTask["kind"], input: "", selectedSkill: undefined })}><option value="agent">Agent instruction</option><option value="skill">Registered local skill</option><option value="github">GitHub public read</option><option value="mcp">Owner-enabled MCP read</option></select></Field>}
               {task.kind === "skill" && <Field label="Registered skill"><select className={inputClass} value={task.selectedSkill ?? ""} onChange={(event) => updateTask(index, { selectedSkill: event.target.value })}><option value="">Choose an enabled skill</option>{EXECUTABLE_SKILL_IDS.filter((id) => bots.find((bot) => bot.id === task.agentId)?.agentConfig?.skillIds.includes(id)).map((id) => <option key={id} value={id}>{id}</option>)}</select></Field>}
               <Field label={task.kind === "agent" ? "Task instructions" : "Validated JSON input"} hint={task.kind === "github" ? "Example: {\"operation\":\"metadata\",\"repository\":\"owner/repo\"}" : task.kind === "mcp" ? "Use serverId, tool, and input. Connection and live read-only status are rechecked." : task.kind === "skill" ? "Input must match the selected registered skill schema." : undefined}><textarea className={clsx(inputClass, "min-h-24 resize-y", task.kind !== "agent" && "font-mono")} value={task.input} onChange={(event) => updateTask(index, { input: event.target.value })} placeholder={task.kind === "agent" ? "Give the assigned agent its instructions." : "{}"} /></Field>
               {index > 0 && <div><p className="mb-1.5 text-[12px] font-medium text-mute">Depends on earlier tasks</p><div className="space-y-1">{tasks.slice(0, index).map((candidate) => <label key={candidate.key} className="flex items-center gap-2 text-[12px] text-mute"><input type="checkbox" checked={task.dependsOn.includes(candidate.key)} onChange={(event) => updateTask(index, { dependsOn: event.target.checked ? [...task.dependsOn, candidate.key] : task.dependsOn.filter((key) => key !== candidate.key) })} />{candidate.title.trim() || `Task ${tasks.indexOf(candidate) + 1}`}</label>)}</div></div>}

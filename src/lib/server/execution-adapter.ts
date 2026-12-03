@@ -42,7 +42,8 @@ export function executionTaskExecutor(mode: ExecutionMode): TaskExecutor {
     if (typeof skillId === "string") {
       if (!EXECUTABLE_SKILL_IDS.includes(skillId as never)) throw new Error(`Unknown skill ${skillId}.`);
       const bot = await getBot(task.agentId);
-      if (!bot?.agentConfig?.skillIds.includes(skillId)) throw new Error(`Assigned agent is not authorized to use ${skillId}.`);
+      const publicDemoSeed = process.env.OPENCREWBOT_PUBLIC_DEMO === "1" && Boolean(bot && ["scout", "quill", "atlas"].includes(bot.handle));
+      if (!bot || !bot.agentConfig?.skillIds.includes(skillId) && !publicDemoSeed) throw new Error(`Assigned agent is not authorized to use ${skillId}.`);
       return executeSkill(skillId as never, input!.skillInput, mode);
     }
     const result = await base.execute(task, context);

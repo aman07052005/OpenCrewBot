@@ -81,4 +81,33 @@ export async function migrateExecutionSchema(client: Client): Promise<void> {
       "write",
     );
   }
+
+  await client.execute("CREATE TABLE IF NOT EXISTS execution_schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
+  const afterPlanning = await client.execute("SELECT COALESCE(MAX(version), 0) AS version FROM execution_schema_migrations");
+  if (Number(afterPlanning.rows[0]?.version ?? 0) < 1) {
+    await client.batch(
+      [
+        "ALTER TABLE execution_runs ADD COLUMN public_demo_owner TEXT",
+        "CREATE INDEX IF NOT EXISTS execution_runs_by_demo_owner ON execution_runs (public_demo_owner, created_at DESC)",
+        { sql: "INSERT INTO execution_schema_migrations (version, applied_at) VALUES (1, ?) ON CONFLICT(version) DO NOTHING", args: [new Date().toISOString()] },
+      ],
+      "write",
+    );
+  }
+
+  const demoLimitVersion = await client.execute("SELECT COALESCE(MAX(version), 0) AS version FROM execution_schema_migrations");
+  if (Number(demoLimitVersion.rows[0]?.version ?? 0) < 2) {
+    await client.batch(
+      [
+        `CREATE TABLE IF NOT EXISTS public_demo_rate_limits (
+          scope TEXT NOT NULL,
+          window_start INTEGER NOT NULL,
+          request_count INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (scope, window_start)
+        )`,
+        { sql: "INSERT INTO execution_schema_migrations (version, applied_at) VALUES (2, ?) ON CONFLICT(version) DO NOTHING", args: [new Date().toISOString()] },
+      ],
+      "write",
+    );
+  }
 }

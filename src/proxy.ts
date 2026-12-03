@@ -1,4 +1,4 @@
-﻿// The API has no sign-in: it trusts whoever can reach it, which should only be
+// The API has no sign-in: it trusts whoever can reach it, which should only be
 // you, on this machine. Two layers keep it that way:
 //
 // - Network: `pnpm dev` / `pnpm start` listen on 127.0.0.1 only, so other
@@ -8,7 +8,9 @@
 //   browser) and requests addressed to any host but localhost (DNS rebinding).
 //   Browsers can't forge these headers, but other programs can, so this is not
 //   a substitute for the loopback binding or for real sign-in.
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "next/server.js";
+import { randomUUID } from "node:crypto";
+import { isPublicDemoOperation, isSafePageNavigation } from "./lib/server/public-demo-policy.ts";
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
@@ -29,26 +31,18 @@ function hostname(hostHeader: string | null): string {
 const forbidden = (why: string) => NextResponse.json({ error: `Blocked: ${why}` }, { status: 403 });
 
 export function proxy(request: NextRequest) {
-  // Public demo: block API writes and page-level Server Actions.
-  const isApi =
-    request.nextUrl.pathname === "/api" ||
-    request.nextUrl.pathname.startsWith("/api/");
+  const pathname = request.nextUrl.pathname;
+  const isApi = pathname === "/api" || pathname.startsWith("/api/");
+  const isPageNavigation = isSafePageNavigation(request.method, pathname, request.headers.has("next-action"));
 
-  if (
-    process.env.OPENCREWBOT_PUBLIC_DEMO === "1" &&
-    request.method !== "GET" &&
-    request.method !== "HEAD"
-  ) {
-    return forbidden("Public demo is read-only.");
-  }
-
-  // Keep normal page navigation accessible, including from external links.
-  // API requests still pass through the existing host/origin checks.
-  if (!isApi) return NextResponse.next();
   const host = request.headers.get("host");
   if (!allowedHosts().has(hostname(host).toLowerCase())) {
     return forbidden("OpenCrewBot only answers on localhost. Set OPENCREWBOT_ALLOWED_HOSTS to serve it on another host name.");
   }
+
+  // External links may navigate to a public page. Mutating requests and all
+  // API requests continue through the same-origin checks below.
+  if (isPageNavigation) return NextResponse.next();
 
   // Browsers label every request with where it came from. Only same-origin
   // requests (the app itself) and direct navigation are allowed through.
@@ -65,7 +59,6 @@ export function proxy(request: NextRequest) {
     }
     const trustedPublicOrigin = process.env.OPENCREWBOT_PUBLIC_ORIGIN;
     const privateHost = hostname(host).toLowerCase();
-
     const trustedRailwayProxy =
       Boolean(trustedPublicOrigin) &&
       origin === trustedPublicOrigin &&
@@ -77,10 +70,34 @@ export function proxy(request: NextRequest) {
     }
   }
 
+  // Server Actions POST to the page URL, outside /api. The public demo exposes
+  // only its explicit API allowlist, so no page-level mutation is permitted.
+  if (process.env.OPENCREWBOT_PUBLIC_DEMO === "1" && !isApi) {
+    return forbidden("page mutations are disabled in public demo mode.");
+  }
+
+  if (process.env.OPENCREWBOT_PUBLIC_DEMO === "1") {
+    if (!isApi || !isPublicDemoOperation(request.method, pathname)) return forbidden("this API operation is disabled in public demo mode.");
+    const visitorCookie = request.cookies.get("opencrewbot_demo_visitor")?.value;
+    const visitorId = visitorCookie && /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(visitorCookie) ? visitorCookie : randomUUID();
+    const headers = new Headers(request.headers);
+    headers.set("x-opencrewbot-demo-visitor", visitorId);
+    const response = NextResponse.next({ request: { headers } });
+    if (visitorId !== visitorCookie) {
+      response.cookies.set("opencrewbot_demo_visitor", visitorId, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: request.nextUrl.protocol === "https:" || request.headers.get("x-forwarded-proto") === "https",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 30,
+      });
+    }
+    return response;
+  }
+
   return NextResponse.next();
 }
 
 export const config = {
   matcher: "/((?!_next/static|_next/image|favicon.ico).*)",
 };
-

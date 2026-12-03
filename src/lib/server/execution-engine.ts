@@ -21,6 +21,7 @@ const TERMINAL_TASKS = ["succeeded", "failed", "cancelled", "skipped"] as const;
 const TERMINAL_RUNS = ["completed", "failed", "cancelled"] as const;
 const MAX_TASKS = 100;
 const MAX_TITLE_LENGTH = 300;
+export const PUBLIC_DEMO_MAX_RUNNING_TASKS = 12;
 const g = globalThis as unknown as {
   __opencrewbotExecutionJobs?: Map<string, Promise<void>>;
   __opencrewbotExecutionControllers?: Map<string, AbortController>;
@@ -125,13 +126,13 @@ async function dependencyOutputsFor(client: Client, taskId: string): Promise<Exe
   return res.rows.map((row) => ({ taskId: str(row.id), title: str(row.title), agentId: str(row.agent_id), output: json(row.output_json) }));
 }
 
-export async function createExecutionRun(client: Client, input: CreateExecutionRunInput, linkedStatements?: (runId: string) => InStatement[]): Promise<ExecutionRun> {
+export async function createExecutionRun(client: Client, input: CreateExecutionRunInput, linkedStatements?: (runId: string) => InStatement[], publicDemoOwner?: string): Promise<ExecutionRun> {
   validateExecutionRunInput(input);
   const id = randomUUID();
   const now = isoNow();
   const idsByKey = new Map(input.tasks.map((task) => [task.key, randomUUID()]));
   const statements: InStatement[] = [
-    { sql: "INSERT INTO execution_runs (id,name,status,concurrency_limit,execution_mode,original_instruction,planning_rationale,planning_mode,created_at,updated_at) VALUES (?,?, 'pending',?,?,?,?,?,?,?)", args: [id, input.name.trim(), input.concurrencyLimit ?? 3, input.executionMode ?? "mock", input.originalInstruction ?? null, input.planningRationale ?? null, input.planningMode ?? null, now, now] },
+    { sql: "INSERT INTO execution_runs (id,name,status,concurrency_limit,execution_mode,original_instruction,planning_rationale,planning_mode,created_at,updated_at,public_demo_owner) VALUES (?,?, 'pending',?,?,?,?,?,?,?,?)", args: [id, input.name.trim(), input.concurrencyLimit ?? 3, input.executionMode ?? "mock", input.originalInstruction ?? null, input.planningRationale ?? null, input.planningMode ?? null, now, now, publicDemoOwner ?? null] },
   ];
   for (const task of input.tasks) {
     const taskId = idsByKey.get(task.key)!;
@@ -150,20 +151,21 @@ export async function createExecutionRun(client: Client, input: CreateExecutionR
   return (await getExecutionRun(client, id))!;
 }
 
-export async function listExecutionRuns(client: Client, limit = 100, offset = 0, before?: { createdAt: string; id: string }): Promise<ExecutionRun[]> {
+export async function listExecutionRuns(client: Client, limit = 100, offset = 0, before?: { createdAt: string; id: string }, publicDemoOwner?: string): Promise<ExecutionRun[]> {
   const safeLimit = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 200)) : 100;
   const safeOffset = Number.isInteger(offset) ? Math.max(0, offset) : 0;
   const hasCursor = Boolean(before?.createdAt && before.id);
-  const sql = hasCursor
-    ? "SELECT * FROM execution_runs WHERE (created_at < ? OR (created_at = ? AND id < ?)) ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?"
-    : "SELECT * FROM execution_runs ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?";
-  const args = hasCursor ? [before!.createdAt, before!.createdAt, before!.id, safeLimit, safeOffset] : [safeLimit, safeOffset];
+  const clauses: string[] = publicDemoOwner ? ["public_demo_owner = ?"] : [];
+  const args: (string | number)[] = publicDemoOwner ? [publicDemoOwner] : [];
+  if (hasCursor) { clauses.push("(created_at < ? OR (created_at = ? AND id < ?))"); args.push(before!.createdAt, before!.createdAt, before!.id); }
+  args.push(safeLimit, safeOffset);
+  const sql = `SELECT * FROM execution_runs${clauses.length ? ` WHERE ${clauses.join(" AND ")}` : ""} ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`;
   const res = await client.execute({ sql, args });
   return res.rows.map((row) => runFrom(row as Record<string, unknown>));
 }
 
-export async function getExecutionRun(client: Client, id: string): Promise<ExecutionRun | null> {
-  const res = await client.execute({ sql: "SELECT * FROM execution_runs WHERE id = ?", args: [id] });
+export async function getExecutionRun(client: Client, id: string, publicDemoOwner?: string): Promise<ExecutionRun | null> {
+  const res = await client.execute({ sql: `SELECT * FROM execution_runs WHERE id = ?${publicDemoOwner ? " AND public_demo_owner = ?" : ""}`, args: publicDemoOwner ? [id, publicDemoOwner] : [id] });
   if (!res.rows[0]) return null;
   const run = runFrom(res.rows[0] as Record<string, unknown>);
   const tasks = await client.execute({ sql: "SELECT * FROM execution_tasks WHERE run_id = ? ORDER BY created_at, id", args: [id] });
@@ -199,6 +201,15 @@ export function scheduleExecutionRun(client: Client, runId: string, executor: Ta
 export async function claimNextExecutionTask(client: Client, runId: string): Promise<{ task: ExecutionTask; token: string } | null> {
   const token = randomUUID();
   const now = isoNow();
+  const demoCapacityClause = process.env.OPENCREWBOT_PUBLIC_DEMO === "1"
+    ? `AND (r.public_demo_owner IS NULL OR (
+         SELECT COUNT(*) FROM execution_tasks active_demo
+         JOIN execution_runs demo_run ON demo_run.id=active_demo.run_id
+         WHERE active_demo.status='running' AND demo_run.public_demo_owner IS NOT NULL
+       ) < ?)`
+    : "";
+  const args: (string | number)[] = [now, now, token, runId];
+  if (process.env.OPENCREWBOT_PUBLIC_DEMO === "1") args.push(PUBLIC_DEMO_MAX_RUNNING_TASKS);
   const res = await client.execute({
     sql: `UPDATE execution_tasks SET status='running', attempts=attempts+1, started_at=?, finished_at=NULL, updated_at=?, claim_token=?
           WHERE id = (
@@ -212,10 +223,11 @@ export async function claimNextExecutionTask(client: Client, runId: string): Pro
               AND EXISTS (
                 SELECT 1 FROM execution_runs r WHERE r.id=t.run_id AND r.status='running'
                   AND (SELECT COUNT(*) FROM execution_tasks active WHERE active.run_id=t.run_id AND active.status='running') < r.concurrency_limit
+                  ${demoCapacityClause}
               )
             ORDER BY t.created_at,t.id LIMIT 1
           ) AND status='pending' RETURNING id`,
-    args: [now, now, token, runId],
+    args,
   });
   if (!res.rows[0]) return null;
   const taskId = str(res.rows[0].id);
@@ -327,6 +339,30 @@ async function runScheduler(client: Client, runId: string, executor: TaskExecuto
     if (number(persistedWorkers.rows[0]?.n) > 0) {
       await new Promise((resolve) => setTimeout(resolve, 25));
       continue;
+    }
+    if (process.env.OPENCREWBOT_PUBLIC_DEMO === "1") {
+      const demoRun = await client.execute({ sql: "SELECT public_demo_owner FROM execution_runs WHERE id=?", args: [runId] });
+      if (demoRun.rows[0]?.public_demo_owner != null) {
+        const globalWorkers = await client.execute({
+          sql: `SELECT COUNT(*) AS n FROM execution_tasks active JOIN execution_runs r ON r.id=active.run_id
+                WHERE active.status='running' AND r.public_demo_owner IS NOT NULL`,
+        });
+        if (number(globalWorkers.rows[0]?.n) >= PUBLIC_DEMO_MAX_RUNNING_TASKS) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          continue;
+        }
+        const claimableTasks = await client.execute({
+          sql: `SELECT COUNT(*) AS n FROM execution_tasks t
+                WHERE t.run_id=? AND t.status='pending'
+                  AND (t.requires_approval=0 OR t.approved_at IS NOT NULL)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM execution_task_dependencies d JOIN execution_tasks dep ON dep.id=d.depends_on_task_id
+                    WHERE d.task_id=t.id AND dep.status!='succeeded'
+                  )`,
+          args: [runId],
+        });
+        if (number(claimableTasks.rows[0]?.n) > 0) continue;
+      }
     }
     await client.execute({ sql: "UPDATE execution_runs SET status='failed',error='Scheduler found no runnable task.',updated_at=?,finished_at=? WHERE id=? AND status='running'", args: [isoNow(), isoNow(), runId] });
     break;
