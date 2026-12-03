@@ -1,112 +1,297 @@
-<div align="center">
-<img src="docs/logo.svg" alt="OpenCrewBot mascot" width="88" />
+﻿<div align="center">
+
+<img src="docs/logo.svg" alt="OpenCrewBot logo" width="96" />
 
 # OpenCrewBot 2.0
-### EDXSO AI Engineer Intern Assignment 3
 
-A local-first AI workforce: plan, delegate, execute, review and schedule business work with persistent memory and human-controlled permissions.
+### Autonomous AI Workforce & Multi-Agent Orchestration Platform
 
-[Setup](#quick-start) · [Architecture](docs/architecture.md) · [Requirements and evidence](docs/assignment-verification.md) · [Demo guide](docs/demo-guide.md) · [MIT license](LICENSE)
+**EDXSO AI Engineer Intern — Assignment 3**
+
+[![Next.js](https://img.shields.io/badge/Next.js-16.4.6-000000?logo=nextdotjs)](https://nextjs.org/)
+[![React](https://img.shields.io/badge/React-19.3.0-149ECA?logo=react)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript)](https://www.typescriptlang.org/)
+[![Tests](https://img.shields.io/badge/tests-137%20passed-2E8B57)](#testing-and-verification)
+[![Railway](https://img.shields.io/badge/demo-Railway-7B61FF?logo=railway)](https://opencrewbot-public-demo-production.up.railway.app)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+**Plan work. Assign agents. Review actions. Follow execution through to a synthesized result.**
+
 </div>
 
-<!-- DEMO_START -->
+---
 
-## Product Demonstration
+## Live interactive application
 
 <div align="center">
 
-### OpenCrewBot 2.0 - Autonomous AI Workforce
+### [Open the OpenCrewBot 2.0 public demo](https://opencrewbot-public-demo-production.up.railway.app)
 
-[![Watch Product Demo](https://img.shields.io/badge/Watch%20Product%20Demo-Google%20Drive-4285F4?style=for-the-badge&logo=googledrive&logoColor=white)](https://drive.google.com/file/d/1pb9Zw0F4gk-XodgpDLLWjhxoU3lM1YDy/view?usp=sharing)
+**No OpenCrewBot username, password, registration, or access code is required.** Each visitor receives an independent workspace automatically. Choose **MOCK** to explore conversations and workflows immediately; no model API credentials are needed for MOCK execution.
 
-**EDXSO AI Engineer Intern | Assignment 3**
-
-[Watch the complete demonstration video](https://drive.google.com/file/d/1pb9Zw0F4gk-XodgpDLLWjhxoU3lM1YDy/view?usp=sharing)
+[![Watch the product demonstration](https://img.shields.io/badge/Watch%20product%20demonstration-Google%20Drive-4285F4?style=for-the-badge&logo=googledrive&logoColor=white)](https://drive.google.com/file/d/1pb9Zw0F4gk-XodgpDLLWjhxoU3lM1YDy/view?usp=sharing)
 
 </div>
 
-The screen-recorded demonstration presents the working OpenCrewBot 2.0 application, its autonomous execution capabilities, business workflows, integrations and engineering implementation.
+MOCK is a labeled simulation for trying the product flow. Some registered skills perform deterministic local calculations in either execution mode; they are identified separately below. LIVE model inference and real provider integrations require their own authorized credentials or OAuth connection.
 
-### Demonstration Coverage
+## Contents
 
-| No. | Demonstration | Module |
+- [Project overview](#project-overview)
+- [Major features](#major-features)
+- [Technology stack](#technology-stack)
+- [System architecture](#system-architecture)
+- [Multi-agent execution workflow](#multi-agent-execution-workflow)
+- [Assignment module coverage](#assignment-module-coverage)
+- [Agent and room directory](#agent-and-room-directory)
+- [Registered executable skills](#registered-executable-skills)
+- [Quick reviewer guide](#quick-reviewer-guide)
+- [Local installation](#local-installation)
+- [Testing and verification](#testing-and-verification)
+- [Configuration and limitations](#configuration-and-limitations)
+- [Supporting documentation](#supporting-documentation)
+- [Upstream attribution and license](#upstream-attribution-and-license)
+
+## Project overview
+
+Teams often split research, analysis, writing, planning, and review across people and tools. That can make ownership, dependencies, approvals, and the status of work hard to follow. OpenCrewBot provides a workspace where configurable AI agents can collaborate through conversations or structured workflows, while people remain able to inspect plans, approve sensitive actions, and review results.
+
+OpenCrewBot 2.0 builds on [Studio1-OSS/OpenCrewBot](https://github.com/Studio1-OSS/OpenCrewBot). The upstream project provides the Next.js application, agent conversations, rooms, Mastra runtime, and core profile and memory concepts. Assignment 3 adds the persistent workflow engine, Chief of Staff planning, Agent Factory, collaboration coordination, executable skill registry, approval flow, scheduled workflows, model routing, provider integrations, and the public visitor-workspace implementation described here.
+
+## Major features
+
+- **Nine preconfigured interactive agents** with distinct roles and enabled executable skills.
+- **Four specialist collaboration rooms** with seeded participants, plus the original general Studio room.
+- **Eight registered executable skills** with server-validated inputs and agent authorization.
+- **Dynamic Agent Factory** for creating and configuring agents.
+- **Chief of Staff** for converting objectives into reviewable task plans.
+- **Persistent workflow execution** with task dependencies, retries, cancellation, and recovery handling.
+- **Multi-agent collaboration** with delegated work, review, and final synthesis.
+- **Human approval and rejection** for supported external actions, with decision records.
+- **Persistent memory** for agents, rooms, projects, preferences, decisions, and history.
+- **Scheduled workflows** with persisted occurrence history and pause/resume controls.
+- **Model routing and provider configuration** for supported local and hosted models.
+- **External integrations** including supported GitHub, Gmail/Composio, MCP, Tavily, and browser paths, subject to configuration and authorization.
+- **Anonymous visitor workspace isolation** in the public Railway deployment.
+
+## Technology stack
+
+| Area | Technologies | Use in this project |
 | --- | --- | --- |
-| 01 | Application Introduction and Dashboard | Overview |
-| 02 | Dynamic Agent Factory | B |
-| 03 | Chief of Staff and Intelligent Task Planning | A, D |
-| 04 | Multi-Agent Collaboration and Delegation | C |
-| 05 | Data Analysis and Visualization | D, F |
-| 06 | MeetUniversity Competitor Intelligence | A, F |
-| 07 | Aspirations Marketing Campaign | A, F |
-| 08 | Human Approval and Failure Handling | D, G |
-| 09 | Persistent Memory and Preference Correction | E |
-| 10 | LIVE Recurring Workflow Automation | I |
-| 11 | GitHub, Gmail and MCP Integrations | H |
-| 12 | Multi-Model Intelligence and Token Usage | J |
-| 13 | Automated Testing and Engineering Reliability | Testing |
-| 14 | System Architecture, Documentation and Conclusion | Architecture |
+| Frontend and application server | Next.js 16.4.6, React 19.3.0, TypeScript 5 | App Router UI, server routes, and server-rendered application features. |
+| Styling and interface utilities | Tailwind CSS 4, `clsx`, `tailwind-merge`, Lucide React | Responsive styling and UI composition. |
+| AI orchestration | Mastra Core 1.76.0, Mastra Memory 1.37.0, Mastra libSQL 1.26.0 | Agent runtime, memory integration, and persistence adapters. |
+| Model and tool integrations | AI SDK OpenAI-compatible 2.0.62, Mastra MCP, Tavily, Composio | Configurable model access and supported tool/provider connections. |
+| Data and validation | SQLite through `@libsql/client` 0.18.x, Zod 4 | Application and workflow persistence; validated API and skill inputs. |
+| Tests and code checks | Node.js test runner, TypeScript, ESLint 9 | Automated tests, type checking, and linting. |
+| Package and deployment | pnpm 11.21.0, Railway | Reproducible dependency installation and the public demo deployment. |
 
-### Implementation Highlights
+Exact dependency declarations are maintained in [`package.json`](package.json) and [`pnpm-lock.yaml`](pnpm-lock.yaml). Version ranges marked with `^` are resolved to the locked package version by the lockfile.
 
-- Implementation covering all ten assignment modules.
-- Eight reusable executable business skills.
-- Three verified integrations: GitHub, Gmail and MCP.
-- Real local AI inference using Ollama and Qwen.
-- Persistent task execution, dependencies and approval enforcement.
-- Scheduled LIVE workflow execution.
-- 122 automated tests reported passing.
-- Successful production build.
+## System architecture
 
-### Demonstration Transparency
+The public Railway service assigns a random browser visitor identifier and scopes each request to a hashed workspace namespace. Each workspace has its own application storage, Mastra runtime/database, memory files, encrypted visitor credentials, event scope, and Composio identity. The public service uses the original UI and execution engine. The pre-existing private deployment remains separate and retains its database and Nginx authentication.
 
-LIVE model outputs, deterministic skill results and simulated workflows are distinguished throughout the project documentation. Gmail and MCP demonstrations use synthetic test data. Competitor analysis uses supplied evidence. Hosted model fallback and other verification limitations are documented explicitly.
+```mermaid
+flowchart TB
+  Browser[Visitor browser]
+  Cookie[HttpOnly visitor-session cookie]
+  Railway[Public Railway deployment]
+  Proxy[Next.js proxy and public API policy]
+  Context[Workspace context via AsyncLocalStorage]
+  Namespace[Hashed visitor namespace]
+  SQLite[(Visitor SQLite application data)]
+  MastraDB[(Visitor Mastra store and runtime data)]
+  Memory[Visitor memory workspace]
+  Creds[Encrypted visitor provider credentials]
+  Events[Workspace-scoped event bus]
+  UI[Original OpenCrewBot UI and APIs]
+  Runtime[Mastra agent runtime and model routing]
+  CoS[Chief of Staff planner]
+  Coord[Collaboration coordinator]
+  Engine[Persistent workflow execution engine]
+  Skills[Registered skills and validation]
+  Approval[Human approval and action policy]
+  Scheduler[Workspace-aware scheduler]
+  Composio[Visitor-scoped Composio identity]
+  Providers[Authorized model and external providers]
+  Private[Existing private deployment]
+  Nginx[Nginx authentication]
+  PrivateDB[(Existing private database)]
 
-### Supporting Documentation
+  Browser -->|first visit: receive session| Railway
+  Cookie --> Railway
+  Railway --> Proxy --> Context --> Namespace
+  Proxy --> UI
+  UI --> CoS --> Engine
+  UI --> Coord --> Engine
+  UI --> Approval --> Engine
+  Engine --> Runtime
+  Engine --> Skills
+  Engine --> SQLite
+  Runtime --> MastraDB
+  Runtime --> Memory
+  Context --> Events
+  Scheduler --> Namespace
+  Scheduler --> Engine
+  Namespace --> SQLite
+  Namespace --> MastraDB
+  Namespace --> Memory
+  Namespace --> Creds
+  Namespace --> Events
+  Approval --> Composio
+  Runtime --> Providers
+  Composio --> Providers
+  Private --> Nginx --> PrivateDB
+```
 
-- [System Architecture](docs/architecture.md)
-- [Assignment Verification and Test Evidence](docs/assignment-verification.md)
-- [Demonstration Guide](docs/demo-guide.md)
-- [Local Installation Instructions](#quick-start)
+The public workspace identifier is derived from a random cookie value and is not used directly as a filesystem path. Provider credentials are isolated and encrypted at rest using the configured deployment encryption key. External provider access still requires the visitor to configure or authorize that provider. The private deployment follows its existing owner-controlled architecture and is not converted into the public visitor model.
 
-> If Google Drive is still processing the video preview, download the original MP4 to view the demonstration locally.
+See [`docs/architecture.md`](docs/architecture.md) for the original component map and persistence details. Its single-owner local deployment notes describe that deployment context; the public workspace path above reflects the current visitor-enabled service.
 
-<!-- DEMO_END -->
+## Multi-agent execution workflow
 
+```mermaid
+flowchart TD
+  Goal[Visitor enters an objective and selects agents] --> Planner[Chief of Staff plans tasks]
+  Planner --> Validate[Validate task graph, agents, skills, and dependencies]
+  Validate -->|invalid| Edit[Show validation feedback and revise plan]
+  Edit --> Planner
+  Validate --> Review[Human reviews and edits the plan]
+  Review -->|save| Persist[Persist run and task graph]
+  Persist --> Start[Human starts execution]
+  Start --> Ready[Select tasks whose dependencies are complete]
+  Ready --> Execute[Run authorized skill or assigned agent]
+  Execute --> Result[Persist task output and attempt history]
+  Result --> More{More tasks ready?}
+  More -->|yes| Ready
+  More -->|no| Action{Supported external action requested?}
+  Action -->|yes| Pending[Show request and wait for human decision]
+  Pending -->|approve| Invoke[Validate approval and invoke authorized action]
+  Pending -->|reject| Reject[Record rejection; block dependent work]
+  Invoke --> ReviewWork[Review completed work]
+  Reject --> ReviewWork
+  Action -->|no| ReviewWork
+  ReviewWork -->|revision or review tasks remain| Ready
+  ReviewWork -->|all work complete| Synthesis[Final synthesis combines task outputs]
+  Synthesis --> Complete[Persist and display final result]
+```
 
-## Overview
+A valid plan must use registered skills enabled for the assigned agent. Approval applies to supported external actions; it does not grant new provider access or change an agent's configured permissions. See [`docs/chief-of-staff.md`](docs/chief-of-staff.md), [`docs/execution-engine.md`](docs/execution-engine.md), and [`docs/permissions-and-approvals.md`](docs/permissions-and-approvals.md).
 
-This submission extends [Studio1-OSS/OpenCrewBot](https://github.com/Studio1-OSS/OpenCrewBot), rather than replacing it. The original Next.js messaging UI, Mastra runtime, bot profiles, rooms, chat streaming and individual Markdown memories are retained. The assignment branch adds persistent task graphs, Chief of Staff planning, agent generation, bounded multi-agent collaboration, scoped memory, executable business skills, external-action approvals, integrations, recurring workflows and model routing/accounting.
+## Assignment module coverage
 
-**Deployment:** working local application; no public hosted instance. This is a single-owner prototype without sign-in, not a production multi-tenant service. Keep the server bound to loopback. The assignment code is on branch `assignment-3` of [the fork](https://github.com/aman07052005/OpenCrewBot/tree/assignment-3).
+| Module | Implemented functionality | Documentation |
+| --- | --- | --- |
+| **A — Chief of Staff** | Natural-language planning, agent and capability selection, dependency-aware task graphs, editable plan review, and final synthesis. | [Chief of Staff](docs/chief-of-staff.md) · [Execution engine](docs/execution-engine.md) |
+| **B — Agent Factory** | Dynamic agent profile creation and configuration, with editable generated drafts. | [Agent Factory](docs/agent-factory.md) |
+| **C — Collaboration** | Room-based collaboration, delegation, review, continuation, and synthesis stages. | [Collaboration](docs/collaboration.md) |
+| **D — Execution engine** | Persistent runs and tasks, dependency scheduling, retries, cancellation, recovery handling, and history. | [Execution engine](docs/execution-engine.md) |
+| **E — Persistent memory** | Agent, room, project, preference, and decision memory with editing and provenance. | [Persistent memory](docs/persistent-memory.md) |
+| **F — Executable skills** | Eight registered, schema-validated skill handlers, authorized per agent. | [Skills and tools](docs/skills-and-tools.md) |
+| **G — Permissions and approvals** | Approval policies, human decisions, supported action controls, and audit details. | [Permissions and approvals](docs/permissions-and-approvals.md) |
+| **H — Integrations** | Configurable provider connections and supported GitHub, Gmail/Composio, and MCP workflows. | [Integrations](docs/integrations.md) |
+| **I — Scheduled workflows** | Persisted schedules and occurrences with pause/resume and execution settings. | [Scheduled workflows](docs/scheduled-workflows.md) |
+| **J — Model configuration** | Per-agent model settings and supported provider routing. | [Multi-model intelligence](docs/multi-model-intelligence.md) · [Module J acceptance notes](docs/module-j-acceptance.md) |
 
-## Quick start
+See the [assignment verification record](docs/assignment-verification.md) for module-level evidence and limitations. That document contains earlier verification notes; the newer test and deployment status reported for this README is summarized in [Testing and verification](#testing-and-verification).
 
-### Prerequisites
+## Agent and room directory
 
-- Node.js 24 (tested development environment: Windows, Node 24.14.1).
-- pnpm 11.21.0 (the version pinned by `package.json`).
-- Optional: Ollama for local LIVE inference, or an owner-configured hosted provider. No API key is necessary to explore MOCK mode and deterministic skills.
+The public demo has nine seeded agents. The three original profiles are part of the base application; six additional synthetic profiles are initialized for the public demo. “Executable skills” lists the registered skills assigned to that profile, not every external tool available in a given environment.
+
+| Agent | Role | Configured executable skills | Capability focus |
+| --- | --- | --- | --- |
+| **Scout** | Research | Market Research; Competitor Analysis | Research framing and evidence-led competitor comparison. |
+| **Quill** | Writing | Presentation Creation; Email Drafting | Clear writing, presentation outlines, and unsent email drafts. |
+| **Atlas** | Planning | Presentation Creation | Breaking work into steps and structuring deliverables. |
+| **Spark** | Marketing Strategist | Market Research; Competitor Analysis | Synthetic demo profile for market intelligence and campaign planning. |
+| **Forge** | Development Engineer | Code Review | Synthetic demo profile for supplied-code review and development planning. |
+| **Cipher** | Business Analyst | Data Analysis | Synthetic demo profile for metrics and structured-data analysis. |
+| **Ledger** | Financial Analyst | Financial Modelling | Synthetic demo profile for financial calculations and forecasts. |
+| **Sentinel** | Quality Reviewer | Code Review | Synthetic demo profile for quality and risk review. |
+| **Beacon** | Outreach Specialist | Lead Generation; Email Drafting | Synthetic demo profile for supplied business records and outreach drafts. |
+
+The four specialist public rooms and their seeded participants are:
+
+| Room | Participants | Focus |
+| --- | --- | --- |
+| **Market Intelligence** | Scout, Spark, Cipher | Synthetic university market intelligence and competitor comparison. |
+| **Marketing Campaign** | Spark, Quill, Beacon | Student recruitment and outreach planning. |
+| **Business Analytics** | Cipher, Ledger, Atlas | Admissions-funnel and financial analysis. |
+| **Development Team** | Forge, Sentinel, Atlas | Code review and engineering planning. |
+
+The original **Studio** room remains as the general room for Atlas, Scout, and Quill. Visitors can create additional agents and rooms in their workspace.
+
+## Registered executable skills
+
+These eight skills are registered server-side and their inputs are validated. Outputs are persisted as task results and can feed dependent tasks. “Deterministic” means the handler computes from supplied data locally rather than asking a model to calculate the result.
+
+| Skill | Inputs | Outputs and boundaries |
+| --- | --- | --- |
+| **Market Research** | Research question; optional industry, geography, and supplied evidence. | Evidence-led findings or a clearly labeled research framework and evidence gaps. Does not fetch fresh market data itself. |
+| **Competitor Analysis** | Competitor names and optional supplied pricing, customer, positioning, strengths, weaknesses, and evidence. | Structured comparison, opportunities, and research gaps based on the supplied information. |
+| **Financial Modelling** | Revenue, costs, and optional cost, tax, unit, period, growth, or projection assumptions. | Deterministic financial calculations and projections based on the input assumptions. |
+| **Presentation Creation** | Title, audience, objective, optional slide count, and recommendations. | A Markdown presentation outline with speaker notes; it does not export PPTX. |
+| **Email Drafting** | Recipient role, objective, optional tone, subject, and call to action. | Editable email draft; it never sends the email. |
+| **Code Review** | Explicit repository-relative file paths and supplied file contents. | Read-only static review findings and suggestions from the supplied text; it does not access a repository itself. |
+| **Data Analysis** | CSV or JSON records; optional grouping and value-column selection. | Bounded profiling, summaries, grouped aggregation, chart data, and an analysis artifact. CSV/JSON are supported, not native XLSX. |
+| **Lead Generation** | Industry, geography, qualification criteria, and supplied organization records. | Qualification and organization of supplied public business records; no live prospecting or personal-contact collection. |
+
+MOCK workflow execution is simulated. Deterministic skill handlers compute real results from their supplied inputs even when called inside a MOCK-labeled run. This distinction matters: a simulated market plan is not evidence that fresh market research was performed.
+
+## Quick reviewer guide
+
+1. [Open the public application](https://opencrewbot-public-demo-production.up.railway.app). No OpenCrewBot sign-in is required.
+2. Choose **MOCK** and open an agent to start an interactive conversation.
+3. Use **New bot** or **Agent Factory** to create an agent; review and save the configuration.
+4. Open one of the collaboration rooms, select participants, and enter a collaboration objective.
+5. Generate a plan and inspect its assigned agents, enabled skills, and dependencies before saving it.
+6. Start the saved workflow. For a supported external action, inspect the request and approve or reject it in the approval interface.
+7. Follow task progress and open the completed run to inspect individual outputs and the final synthesized result.
+
+For a recorded walkthrough, see the [Google Drive demonstration](https://drive.google.com/file/d/1pb9Zw0F4gk-XodgpDLLWjhxoU3lM1YDy/view?usp=sharing) and [`docs/demo-guide.md`](docs/demo-guide.md).
+
+## Local installation
+
+### Requirements
+
+- Node.js 24.
+- pnpm 11.21.0 (pinned by `package.json`).
+- No provider credentials are required to explore MOCK mode.
+
+### Windows PowerShell
 
 ```powershell
-git clone --branch assignment-3 https://github.com/aman07052005/OpenCrewBot.git
+git clone --branch assignment-3-interactive-demo https://github.com/aman07052005/OpenCrewBot.git
 cd OpenCrewBot
 pnpm install --frozen-lockfile
 Copy-Item .env.example .env
 pnpm dev
 ```
 
-Run `Copy-Item` only when `.env` does not already exist. On macOS/Linux use `cp .env.example .env` instead. Open **http://127.0.0.1:3000**. Existing local data is kept across server restarts. If extending an existing installation, back up its data directory with the server stopped before upgrading. Do not overwrite the existing `.env` or copy another user's data directory.
+### Linux or macOS
 
-### Local live model (demonstrated)
+```bash
+git clone --branch assignment-3-interactive-demo https://github.com/aman07052005/OpenCrewBot.git
+cd OpenCrewBot
+pnpm install --frozen-lockfile
+cp .env.example .env
+pnpm dev
+```
 
-Install Ollama from its official distribution, make sure it is running, and download the model used in the demonstration:
+Open <http://127.0.0.1:3000>. If `.env` already exists, keep it and add or edit only the settings needed. Local development binds to loopback by default. The application stores local data under `./data` unless `OPENCREWBOT_DATA_DIR` is set.
 
-```powershell
+### Optional local LIVE model with Ollama
+
+Install Ollama, start it, and pull the model used in the existing local demonstration:
+
+```bash
 ollama pull qwen3:4b-instruct
 ollama list
 ```
 
-Add these settings to your local, ignored `.env` file (replace existing definitions rather than duplicating them):
+Add or update these values in the local, Git-ignored `.env` file:
 
 ```dotenv
 OPENCREWBOT_OLLAMA_ENABLED=1
@@ -119,109 +304,61 @@ OPENCREWBOT_AGENT_FACTORY_MODEL=qwen3:4b-instruct
 OPENCREWBOT_EXECUTION_MODE=live
 ```
 
-Restart the application. Open **Models & usage**, verify the Ollama connection, and edit each participating bot's model settings: Local Ollama, model `qwen3:4b-instruct`, Fixed, local-only inference enabled, 768 output tokens, no hosted fallback. Save the settings. For automatic LIVE collaboration, disable web search, code mode, browser and external connections on every participating bot. Keep Ask First for the demo. Use a small roster and short prompts; local CPU inference can be slow.
+Restart OpenCrewBot, then configure participating agents in **Models & usage** to use the local Ollama model. For the original local collaboration setup, disable external tools on participating agents and use **Ask First**. Local machine speed affects response time. Hosted LIVE models require authorized provider credentials. See [model configuration](docs/multi-model-intelligence.md) and the optional variables in [`.env.example`](.env.example).
 
-The application also supports Nebius (`NEBIUS_API_KEY`) and an explicitly allowlisted HTTPS OpenAI-compatible provider (`OPENCREWBOT_OPENAI_COMPATIBLE_*`). These hosted paths are implemented but not verified with a real hosted account for this submission. See [model setup](docs/multi-model-intelligence.md) and [routing notes](docs/module-j-acceptance.md). Optional Tavily, Browserbase, Composio and Jev credentials are described in `.env.example`; they are not required for the core local demo. Hosted services may charge for usage.
+## Testing and verification
 
-### Build and validation
+The following results are the **latest reported project verification** and distinguish automated checks from deployed-browser checks:
 
-```powershell
+| Verification type | Reported result |
+| --- | --- |
+| Automated regression suite | **137 passed, 0 failed.** |
+| TypeScript | Passed. |
+| ESLint | Passed. |
+| Production build | Passed. |
+| Deployment | Railway deployment reported successful. |
+| Deployed browser checks | Password-free access, agent creation, MOCK conversations, multi-agent collaboration, approval handling, automatic stage progression, final synthesis, and visitor workspace isolation were browser-verified. |
+
+These checks establish the reported build and tested product flows. They do not establish that every external provider account or hosted OAuth exchange works; see [Configuration and limitations](#configuration-and-limitations). The older detailed [assignment verification record](docs/assignment-verification.md) contains its own dated evidence and should be read with its stated scope.
+
+To run the repository checks locally:
+
+```bash
 pnpm exec next typegen
 pnpm exec tsc --noEmit
 pnpm test
 pnpm lint
 pnpm build
-pnpm start
 ```
 
-Stop the development server before building/starting a second server. Tests use isolated storage and synthetic/fake provider inputs; they do not establish hosted-provider availability. The latest developer-run verification reported **122/122 tests passing**, TypeScript and production build passing, no lint errors and one existing `ModelsManager.tsx` hook-dependency warning. See [verification details](docs/assignment-verification.md). The final archive review did not independently rerun the dependency-backed suite.
+## Configuration and limitations
 
-## Assignment features
+- **MOCK execution** provides an immediately usable, labeled simulation without model credentials. Do not interpret its generated collaboration text as a factual external action or fresh research.
+- **Deterministic skill computation** uses the input supplied to a registered local handler. Financial Modelling and Data Analysis calculate from that data; Market Research and Lead Generation can only organize supplied evidence or records and otherwise identify gaps.
+- **LIVE model execution** calls a configured model using authorized provider credentials. It is separate from MOCK and requires credentials for the chosen provider.
+- **Real integrations** require the visitor's own authorization or provider credentials. Hosted OAuth/provider calls have not been fully verified end to end. External authorization is separate from an OpenCrewBot login, which the public app does not require.
+- Public visitor data, runtime state, memory, and credentials are scoped to each visitor workspace. The existing private deployment retains its private database and Nginx authentication.
+- No claim of completed market research should be inferred from a simulated workflow. The registered market and competitor skills require supplied evidence and do not themselves perform fresh web research.
+- Keep environment secrets and credentials out of source control and README examples. Never publish API keys or encryption secrets.
 
-| Module | Added functionality | Interface |
-| --- | --- | --- |
-| A — Chief of Staff | Natural-language plan, capability discovery, executable skill/read selection, DAG validation, editable preview and final synthesis | Executions → Plan with Chief of Staff |
-| B — Agent Factory | Editable live or deterministic generated profiles, unique handles, tools, enabled skills, permissions and memory initialization | New bot → Agent Factory |
-| C — Collaboration | Persistent work, delegated requests, review, final and continuation stages; optional automatic local progression; pause, interrupt, revision reservation | Room → Start collaboration / history |
-| D — Execution engine | SQLite-backed tasks, prerequisites, bounded concurrency, lifecycle/attempt history, approval, cancellation, timeout and recovery | Executions |
-| E — Memory | Agent, room, project, preference, decision and history Markdown; revision-aware editing and provenance | Memory manager |
-| F — Skills | Eight validated executable handlers with structured results and downloadable artifacts | Skills manager / execution builder |
-| G — Permissions | Ask First, Controlled Access, Full Access; registered action previews, decisions, audit and invocation counts | Agent editor / Approvals |
-| H — Integrations | Public GitHub REST reads, authorized synthetic Gmail read through Composio, owner-enabled read-only MCP | Connections / execution builder |
-| I — Recurrence | Manual and timed runs, persisted occurrences, timezone, pause/resume, editable single-task LIVE/MOCK schedules | Schedules |
-| J — Models | Per-agent routing, owner-designated categories, constrained fallback, provider verification, reported token usage and estimated cost | Models & usage / bot editor |
+## Supporting documentation
 
-### Workforce and rooms
+- [Architecture and component map](docs/architecture.md)
+- [Assignment verification record](docs/assignment-verification.md)
+- [Reviewer demo guide](docs/demo-guide.md)
+- [Chief of Staff](docs/chief-of-staff.md)
+- [Agent Factory](docs/agent-factory.md)
+- [Collaboration](docs/collaboration.md)
+- [Execution engine](docs/execution-engine.md)
+- [Skills and tools](docs/skills-and-tools.md)
+- [Permissions and approvals](docs/permissions-and-approvals.md)
+- [Persistent memory](docs/persistent-memory.md)
+- [Scheduled workflows](docs/scheduled-workflows.md)
+- [Integrations](docs/integrations.md)
+- [Multi-model intelligence](docs/multi-model-intelligence.md)
+- [Module J acceptance notes](docs/module-j-acceptance.md)
+- [Sample data for Data Analysis](docs/skills-sample.csv)
 
-Install workforce templates in Agent Factory: **Cipher** (data), **Forge** (development), **Spark** (marketing), **Ledger** (finance), **Sentinel** (quality). Keep the original Scout, Quill and Atlas; this yields eight agents on a fresh installation. Use Agent Factory to create additional agents. The demonstrated installation also contains Nova (business intelligence) and Orion (business strategy), with Orion generated by the live local model.
+## Upstream attribution and license
 
-Install room templates (create Nova first for Market Intelligence): Market Intelligence, Marketing Campaign, Business Analytics and Development Team. Existing Studio and custom rooms are preserved. The demonstrated Strategy Intelligence room contains Scout and Orion. Template agents and rooms are not preloaded from private demo data; recreate them using the UI.
-
-### Eight executable skills
-
-Market Research and Competitor Analysis organize supplied evidence; Financial Modelling computes profit/margins and projections; Presentation Creation exports a Markdown outline; Email Drafting creates text without sending; Code Review inspects supplied source text; Data Analysis handles CSV/JSON statistics and grouped charts; Lead Generation organizes supplied public organization data. The handlers are deterministic, not separate model calls. Their execution results can become inputs to dependent live agent tasks. CSV support is not native XLSX support, and a Markdown outline is not a PPTX export.
-
-Try Data Analysis in **Skills manager** with an enabled agent and `docs/skills-sample.csv`, or use this schema-valid input:
-
-```json
-{"csv":"Region,Revenue,Units\nNorth,12000,120\nSouth,8000,80\nEast,15000,150\nWest,5000,50","groupBy":"Region","valueColumn":"Revenue"}
-```
-
-Expected: 4 rows, 3 columns, revenue 40,000, units 400, East highest at 15,000; chart-ready grouped revenue and `analysis.json`. The reported demonstration produced these values. The dataset is synthetic; the computation is real.
-
-### Integrations and approvals
-
-- GitHub: public metadata, directory/file inspection and supported issue/PR reads. In a LIVE execution choose `GitHub public read` and use `{"operation":"metadata","repository":"aman07052005/OpenCrewBot"}`. Assign an authorized Ask First agent. Open Approvals, inspect the exact request, approve and execute the read. A rejected request has zero invocations and dependent work skips. No repository writes.
-- MCP: in a separate terminal start `node scripts/synthetic-mcp-demo.mjs`. Add `http://127.0.0.1:3021/mcp` in Connections, Test, Discover, enable a read-only tool and attach the server to the selected bot. Use `get_synthetic_product` with `{"sku":"DEMO-100"}` or `calculate_synthetic_margin` with revenue 1000 and cost 600. This is real protocol transport with deliberately synthetic business data. The execution builder also supports owner-enabled MCP reads. Trust only servers you control.
-- Gmail: optional, authorized synthetic mailbox only. Follow [the dedicated Gmail setup](docs/integrations.md#gmail). The recorded demonstration read exactly the designated test message through Composio after approval; it did not send or modify mail. General mailbox automation is excluded.
-
-Task approvals and external-action approvals are separate. The persistent registry supports GitHub/MCP reads, dedicated synthetic Gmail reads, and simulated email sending. Full Access does not authorize arbitrary writes. Legacy chat/provider approvals and direct owner integration checks are separate from this registry; the app does not claim universal persistent auditing of every legacy tool path.
-
-## Architecture
-
-```mermaid
-flowchart TD
-    UI[Next.js UI: chat, rooms, managers] --> API[Same-origin API routes]
-    API --> P[Chief of Staff / Agent Factory]
-    API --> C[Collaboration coordinator]
-    API --> E[Persistent execution engine]
-    P --> E
-    C --> E
-    S[Node scheduler] --> C
-    S --> E
-    E --> R[Agent runtime / model router]
-    E --> K[Registered skills]
-    E --> A[Persistent action policy and approvals]
-    A --> T[Public GitHub / read-only MCP]
-    API --> A
-    A --> G[Approved synthetic Gmail read]
-    R --> M[Ollama / Nebius / hosted compatible]
-    R --> MD[Scoped Markdown memory]
-    P --> M
-    E --> DB[(SQLite: runs, tasks, history)]
-    C --> DB
-    A --> DB
-    S --> DB
-    R --> DB
-```
-
-See [architecture and design decisions](docs/architecture.md) for source locations, persistence and boundaries. Detailed module notes are linked in [the requirements matrix](docs/assignment-verification.md). Some module notes describe their initial development stage; this README, architecture and verification matrix describe the final reviewed snapshot and take precedence where earlier notes differ.
-
-## Data, security and costs
-
-App state lives in `data/opencrewbot.db`, Mastra thread state in `data/mastra.db`, and memories in `data/workspaces/` and `data/memory/`. `OPENCREWBOT_DATA_DIR` can relocate them. `.env` and `data/` are ignored by Git. Keep credentials server-side and do not commit real execution histories, connection identifiers or private mailbox data. Configured MCP credentials can reside in local settings; provider model keys are environment-based. Redaction and read-only annotations are not substitutes for trusted inputs, providers and servers.
-
-Local-only inference limits the agent's own model routing, not complete information isolation across every chat, room or tool. Use synthetic/non-confidential inputs in cross-agent work. No authentication or production distributed workers are included. Do not expose the localhost server to the internet. The scheduler needs a running server. Usage is provider-reported where available, unknown otherwise; hosted prices are estimates and local compute is not free of electricity/hardware costs. No enforceable monetary reservation is implemented.
-
-## Known limitations
-
-- Live planning is model-dependent: invalid schemas/permissions are rejected, and local planning can time out or create redundant tasks requiring owner edits. The final planner can select supported registered skills and read operations, but cannot create arbitrary tools or grant approvals.
-- Automatic LIVE room collaboration is constrained to local-only Ollama participants with external tools disabled; manual room operation is separate. Live room completion and MOCK revision continuation were demonstrated separately, not a single fully live interrupted-and-revised workflow.
-- Execution uses an approximate 4,096-token context budget and bounded prerequisite projections; full outputs remain in history, but projections can omit relevant details. Split larger work when needed.
-- Public GitHub metadata was retrieved and analyzed in a completed live run. Proposed inspection steps are not proof of an actual issue-by-issue code audit. Real writes and replay of interrupted external actions are intentionally unavailable.
-- Scheduled external actions are disallowed; recurring competitor reports use supplied evidence rather than refreshing external market sources. Browser verification of the newly enabled LIVE schedule is tracked separately from the earlier MOCK recurrence.
-- Hosted provider inference/fallback, live interruption during an active call, and several end-to-end combinations remain unverified. See the [verification matrix](docs/assignment-verification.md) for exact evidence and gaps.
-
-## Attribution and license
-
-Original OpenCrewBot by Studio1HQ, MIT licensed (copyright 2026 Studio1HQ). See [LICENSE](LICENSE) and the [upstream repository](https://github.com/Studio1-OSS/OpenCrewBot). This assignment retains the upstream runtime and interface and adds the modules listed above. Runtime dependencies include Next.js/React, Mastra, libSQL, Zod, Tailwind, AI SDK's OpenAI-compatible adapter, Composio and Tavily; their licenses and service terms remain applicable. Exact dependency versions are in `package.json` and `pnpm-lock.yaml`. No provider account, model weights, private runtime state or credentials are distributed in this repository.
+OpenCrewBot originated at [Studio1-OSS/OpenCrewBot](https://github.com/Studio1-OSS/OpenCrewBot). This repository retains and extends that project under the MIT License; see [`LICENSE`](LICENSE). Assignment 3 additions are described above and in the supporting documentation. Third-party dependencies and connected provider services remain subject to their own licenses and terms. This repository does not include model weights, provider credentials, or private deployment data.
