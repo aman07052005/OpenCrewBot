@@ -9,7 +9,8 @@ import { LibSQLStore } from "@mastra/libsql";
 import { Memory } from "@mastra/memory";
 import { randomUUID } from "node:crypto";
 import type { Bot, ChatMessage, ConversationId, ModelRoute, Part, RouteNote } from "@/lib/shared/types";
-import { MASTRA_DB_URL, OWNER_ID, isMock } from "./config";
+import { mastraDbUrl, OWNER_ID, isMock } from "./config";
+import { workspaceId } from "./workspace-context";
 import { conversationGeneration, getBot, saveMessage } from "./db";
 import { publish } from "./bus";
 import { findModel } from "./models";
@@ -53,17 +54,21 @@ interface State {
   stopEpoch: Map<ConversationId, number>;
 }
 
-const g = globalThis as unknown as { __opencrewbotRuntime?: State; __opencrewbotRuntimeLocks?: Map<string, Promise<unknown>> };
+const g = globalThis as unknown as { __opencrewbotRuntimes?: Map<string, State>; __opencrewbotRuntimeLocks?: Map<string, Promise<unknown>> };
 const runtimeLocks = (g.__opencrewbotRuntimeLocks ??= new Map());
-const state: State = (g.__opencrewbotRuntime ??= {
-  storage: new LibSQLStore({ id: "opencrewbot-mastra", url: MASTRA_DB_URL }),
-  runtimes: new Map(),
-  sessions: new Map(),
-  chains: new Map(),
-  running: new Map(),
-  folders: new Map(),
-  stopEpoch: new Map(),
-});
+function state(): State {
+  const id = workspaceId();
+  const states = (g.__opencrewbotRuntimes ??= new Map());
+  let current = states.get(id);
+  if (!current) {
+    current = {
+      storage: new LibSQLStore({ id: `opencrewbot-mastra-${id}`, url: mastraDbUrl() }),
+      runtimes: new Map(), sessions: new Map(), chains: new Map(), running: new Map(), folders: new Map(), stopEpoch: new Map(),
+    };
+    states.set(id, current);
+  }
+  return current;
+}
 
 const key = (conversationId: ConversationId, botId: string) => `${conversationId}|${botId}`;
 
@@ -102,7 +107,7 @@ async function createBrowser(bot: Bot, route: ModelRoute): Promise<MastraBrowser
 
 async function buildRuntime(bot: Bot, route: ModelRoute): Promise<BotRuntime> {
   const holder = { bot };
-  const memory = new Memory({ storage: state.storage, options: { lastMessages: 40 } });
+  const memory = new Memory({ storage: state().storage, options: { lastMessages: 40 } });
   const builtIn = buildTools(bot);
   const connectors = await buildConnectorTools(bot, `bot-${bot.id}-${Date.now()}`);
   const capabilities = [...builtIn.capabilities, ...connectors.capabilities];
@@ -110,7 +115,7 @@ async function buildRuntime(bot: Bot, route: ModelRoute): Promise<BotRuntime> {
     id: `bot-${bot.id}`,
     name: bot.name,
     instructions: () => systemPrompt(holder.bot, capabilities, builtIn.instructions),
-    model: isMock() ? createMockModel(bot.name) : languageModelFor(route),
+    model: route.providerId === "mock" ? createMockModel(bot.name) : await languageModelFor(route),
     defaultOptions: bot.modelConfig?.maxOutputTokens ? { modelSettings: { maxOutputTokens: bot.modelConfig.maxOutputTokens } } : undefined,
     tools: { ...connectors.tools, ...builtIn.tools },
     memory,
@@ -119,7 +124,7 @@ async function buildRuntime(bot: Bot, route: ModelRoute): Promise<BotRuntime> {
   const controller = new AgentController({
     id: `controller-${bot.id}`,
     agent,
-    storage: state.storage,
+    storage: state().storage,
     modes: [{ id: "chat", name: "Chat", metadata: { default: true } }],
     browser,
     toolCategoryResolver: toolCategory,
@@ -137,31 +142,31 @@ async function buildRuntime(bot: Bot, route: ModelRoute): Promise<BotRuntime> {
 }
 
 function isBotBusy(botId: string): boolean {
-  for (const bots of state.running.values()) if (bots.has(botId)) return true;
+  for (const bots of state().running.values()) if (bots.has(botId)) return true;
   return false;
 }
 
 async function dropRuntime(botId: string): Promise<void> {
-  const runtime = state.runtimes.get(botId);
+  const runtime = state().runtimes.get(botId);
   if (!runtime) return;
-  state.runtimes.delete(botId);
-  for (const k of [...state.sessions.keys()]) if (k.endsWith(`|${botId}`)) state.sessions.delete(k);
+  state().runtimes.delete(botId);
+  for (const k of [...state().sessions.keys()]) if (k.endsWith(`|${botId}`)) state().sessions.delete(k);
   await runtime.controller.destroy().catch(() => {});
   await runtime.closeConnectors().catch(() => {});
   await releaseSession(botId);
 }
 
 async function runtimeFor(bot: Bot, conversationId: ConversationId, modelRoute: ModelRoute): Promise<BotRuntime> {
-  let runtime = state.runtimes.get(bot.id);
+  let runtime = state().runtimes.get(bot.id);
   if (runtime && (runtime.signature !== (await signatureOf(bot)) || runtime.modelRoute?.providerId !== modelRoute.providerId || runtime.modelRoute?.model !== modelRoute.model)) {
     // The current turn is already registered as running. Never destroy another active conversation.
-    if ([...state.running].some(([id, bots]) => id !== conversationId && bots.has(bot.id))) throw new Error("Another conversation is using this agent. Finish that turn before switching models.");
+    if ([...state().running].some(([id, bots]) => id !== conversationId && bots.has(bot.id))) throw new Error("Another conversation is using this agent. Finish that turn before switching models.");
     await dropRuntime(bot.id);
     runtime = undefined;
   }
   if (!runtime) {
     runtime = await buildRuntime(bot, modelRoute);
-    state.runtimes.set(bot.id, runtime);
+    state().runtimes.set(bot.id, runtime);
   }
   runtime.holder.bot = bot;
   await runtime.ready;
@@ -169,10 +174,11 @@ async function runtimeFor(bot: Bot, conversationId: ConversationId, modelRoute: 
 }
 
 async function sessionFor(bot: Bot, conversationId: ConversationId, modelRoute: ModelRoute): Promise<Session> {
-  const previous = runtimeLocks.get(bot.id) ?? Promise.resolve();
+  const lockKey = `${workspaceId()}:${bot.id}`;
+  const previous = runtimeLocks.get(lockKey) ?? Promise.resolve();
   const next = previous.catch(() => {}).then(() => openSession(bot, conversationId, modelRoute));
-  runtimeLocks.set(bot.id, next);
-  try { return await next; } finally { if (runtimeLocks.get(bot.id) === next) runtimeLocks.delete(bot.id); }
+  runtimeLocks.set(lockKey, next);
+  try { return await next; } finally { if (runtimeLocks.get(lockKey) === next) runtimeLocks.delete(lockKey); }
 }
 
 async function openSession(bot: Bot, conversationId: ConversationId, modelRoute: ModelRoute): Promise<Session> {
@@ -180,7 +186,7 @@ async function openSession(bot: Bot, conversationId: ConversationId, modelRoute:
   const generation = await conversationGeneration(conversationId);
   const threadId = `${conversationId}:${bot.id}:${generation}`;
   const k = key(conversationId, bot.id);
-  const cached = state.sessions.get(k);
+  const cached = state().sessions.get(k);
   if (cached && cached.thread.getId() === threadId) return cached;
   const session = await runtime.controller.createSession({ resourceId: OWNER_ID, scope: conversationId, threadId });
   await session.permissions.setForCategory({ category: "read", policy: "allow" });
@@ -191,7 +197,7 @@ async function openSession(bot: Bot, conversationId: ConversationId, modelRoute:
   // Keep their existing human prompt even for Full Access rather than bypassing the central boundary.
   await session.permissions.setForCategory({ category: "mcp", policy: "ask" });
   await session.permissions.setForCategory({ category: "execute", policy: "ask" });
-  state.sessions.set(k, session);
+  state().sessions.set(k, session);
   return session;
 }
 
@@ -236,12 +242,12 @@ async function runIsolatedExecutionAttempt(request: IsolatedExecutionRequest, ro
     ...safeTools.capabilities,
     "Task sessions may only use the explicitly enabled read-only tools; external actions, browser control, app connections, and memory writes are disabled.",
   ];
-  const memory = new Memory({ storage: state.storage, options: { lastMessages: 20 } });
+  const memory = new Memory({ storage: state().storage, options: { lastMessages: 20 } });
   const agent = new Agent({
     id: `execution-agent-${task.id}-${task.attempts}-${route.fallbackAttempt}`,
     name: bot.name,
     instructions: () => systemPrompt(bot, capabilities, safeTools.instructions, { allowAskUser: false, memoryReadOnly: true }),
-    model: languageModelFor(route),
+    model: route.providerId === "mock" ? createMockModel(bot.name) : await languageModelFor(route),
     defaultOptions: { modelSettings: { maxOutputTokens: Math.min(bot.modelConfig?.maxOutputTokens ?? 768, 1_536) } },
     tools: safeTools.tools,
     memory,
@@ -249,7 +255,7 @@ async function runIsolatedExecutionAttempt(request: IsolatedExecutionRequest, ro
   const controller = new AgentController({
     id: `execution-controller-${task.id}-${task.attempts}-${route.fallbackAttempt}`,
     agent,
-    storage: state.storage,
+    storage: state().storage,
     modes: [{ id: "execution", name: "Execution", metadata: { default: true } }],
     toolCategoryResolver: executionToolCategory,
     disableBuiltinTools: ["submit_plan", "task_write", "task_update", "task_complete", "task_check", "subagent", "ask_user"],
@@ -323,21 +329,21 @@ async function runIsolatedExecutionAttempt(request: IsolatedExecutionRequest, ro
 // ── running state ──────────────────────────────────────────────────────
 
 function setRunning(conversationId: ConversationId, botId: string, on: boolean) {
-  const bots = state.running.get(conversationId) ?? new Set<string>();
+  const bots = state().running.get(conversationId) ?? new Set<string>();
   if (on) bots.add(botId);
   else bots.delete(botId);
-  if (bots.size) state.running.set(conversationId, bots);
-  else state.running.delete(conversationId);
+  if (bots.size) state().running.set(conversationId, bots);
+  else state().running.delete(conversationId);
   publish({ type: "running", conversationId, botIds: [...bots] });
 }
 
 /** Changes whenever Stop is pressed in this conversation. */
 export function stopEpochOf(conversationId: ConversationId): number {
-  return state.stopEpoch.get(conversationId) ?? 0;
+  return state().stopEpoch.get(conversationId) ?? 0;
 }
 
 export function runningBots(conversationId: ConversationId): string[] {
-  return [...(state.running.get(conversationId) ?? [])];
+  return [...(state().running.get(conversationId) ?? [])];
 }
 
 // ── folding controller events into one chat message per turn ────────────
@@ -522,14 +528,14 @@ export interface TurnRequest {
  * or null when Stop cancelled it before it started. */
 export function runTurn(request: TurnRequest): Promise<ChatMessage | null> {
   const k = key(request.conversationId, request.bot.id);
-  const epoch = state.stopEpoch.get(request.conversationId) ?? 0;
-  const previous = state.chains.get(k) ?? Promise.resolve();
+  const epoch = state().stopEpoch.get(request.conversationId) ?? 0;
+  const previous = state().chains.get(k) ?? Promise.resolve();
   const next = previous
     .catch(() => {})
-    .then(() => ((state.stopEpoch.get(request.conversationId) ?? 0) === epoch ? executeTurn(request) : null));
-  state.chains.set(k, next);
+    .then(() => ((state().stopEpoch.get(request.conversationId) ?? 0) === epoch ? executeTurn(request) : null));
+  state().chains.set(k, next);
   void next.finally(() => {
-    if (state.chains.get(k) === next) state.chains.delete(k);
+    if (state().chains.get(k) === next) state().chains.delete(k);
   });
   return next;
 }
@@ -539,13 +545,13 @@ async function executeTurn({ bot, conversationId, content, route }: TurnRequest)
   const k = key(conversationId, latest.id);
   const folder = new TurnFolder(conversationId, latest, route);
   setRunning(conversationId, latest.id, true);
-  state.folders.set(k, folder);
+  state().folders.set(k, folder);
   await saveMessage(folder.message);
   publish({ type: "message", message: folder.message });
 
   let unsubscribe: (() => void) | undefined;
   try {
-    const modelRoute: ModelRoute = isMock() ? { providerId:"mock", model:"mock", category:"general", reason:"Deterministic mock mode.", fallbackAttempt:0 } : await resolveModelRoute(latest, content);
+  const modelRoute: ModelRoute = await resolveModelRoute(latest, content);
     const session = await sessionFor(latest, conversationId, modelRoute);
     if (folder.finished) return await folder.done;
     folder.setModelRoute(modelRoute);
@@ -561,30 +567,30 @@ async function executeTurn({ bot, conversationId, content, route }: TurnRequest)
     return folder.message;
   } finally {
     unsubscribe?.();
-    if (state.folders.get(k) === folder) state.folders.delete(k);
+    if (state().folders.get(k) === folder) state().folders.delete(k);
     setRunning(conversationId, latest.id, false);
   }
 }
 
 export async function respondToApproval(conversationId: ConversationId, botId: string, toolCallId: string, approve: boolean) {
-  const session = state.sessions.get(key(conversationId, botId));
+  const session = state().sessions.get(key(conversationId, botId));
   if (!session) throw new Error("That request is no longer waiting. The bot may have restarted.");
   await session.respondToToolApproval({ toolCallId, decision: approve ? "approve" : "decline" });
 }
 
 export async function answerQuestion(conversationId: ConversationId, botId: string, toolCallId: string, answer: string) {
   const k = key(conversationId, botId);
-  const session = state.sessions.get(k);
+  const session = state().sessions.get(k);
   if (!session) throw new Error("That question is no longer waiting. The bot may have restarted.");
-  state.folders.get(k)?.answer(toolCallId, answer);
+  state().folders.get(k)?.answer(toolCallId, answer);
   await session.respondToToolSuspension({ toolCallId, resumeData: answer });
 }
 
 export async function stopConversation(conversationId: ConversationId) {
-  state.stopEpoch.set(conversationId, (state.stopEpoch.get(conversationId) ?? 0) + 1);
-  for (const [k, session] of state.sessions) {
+  state().stopEpoch.set(conversationId, (state().stopEpoch.get(conversationId) ?? 0) + 1);
+  for (const [k, session] of state().sessions) {
     if (!k.startsWith(`${conversationId}|`)) continue;
-    const folder = state.folders.get(k);
+    const folder = state().folders.get(k);
     try {
       session.abort();
     } catch {
@@ -602,5 +608,5 @@ export async function resetBot(botId: string) {
 
 /** Drop cached sessions so the next turn starts a fresh model-side thread. */
 export function forgetConversation(conversationId: ConversationId) {
-  for (const k of [...state.sessions.keys()]) if (k.startsWith(`${conversationId}|`)) state.sessions.delete(k);
+  for (const k of [...state().sessions.keys()]) if (k.startsWith(`${conversationId}|`)) state().sessions.delete(k);
 }

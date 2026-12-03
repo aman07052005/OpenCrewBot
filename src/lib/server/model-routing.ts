@@ -1,6 +1,7 @@
 import type { AgentModelConfig, Bot, ModelProviderId, ModelProviderStatus, ModelRoute, TaskCategory } from "@/lib/shared/types";
 import { keys } from "./config.ts";
 import { findModel, listModels } from "./models.ts";
+import { visitorProvider, visitorProviderStatus } from "./provider-credentials.ts";
 
 const PROVIDERS: Record<ModelProviderId, Omit<ModelProviderStatus, "models" | "status" | "lastVerifiedAt" | "error">> = {
   nebius: { id:"nebius", name:"Nebius Token Factory", kind:"hosted" },
@@ -12,45 +13,65 @@ const split = (value?: string) => value?.split(",").map((item) => item.trim()).f
 function trustedHostedEndpoint(value: string | undefined): boolean { try { const url = new URL(value ?? ""); return url.protocol === "https:" && !url.username && !url.password && Boolean(url.hostname); } catch { return false; } }
 function trustedOllamaEndpoint(value: string | undefined): boolean { try { const url = new URL(value ?? "http://127.0.0.1:11434/v1"); return url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost") && !url.username && !url.password && url.port === "11434"; } catch { return false; } }
 
-export function configuredProviderIds(): ModelProviderId[] {
+export async function configuredProviderIds(): Promise<ModelProviderId[]> {
+  if (process.env.OPENCREWBOT_PUBLIC_DEMO === "1") {
+    const status = await visitorProviderStatus();
+    return ["mock", ...(status.nebius.configured ? ["nebius" as const] : []), ...(status["openai-compatible"].configured ? ["openai-compatible" as const] : [])];
+  }
   const ids: ModelProviderId[] = ["mock"];
   if (keys.nebius()) ids.push("nebius");
   if (keys.openaiCompatible() && trustedHostedEndpoint(process.env.OPENCREWBOT_OPENAI_COMPATIBLE_BASE_URL)) ids.push("openai-compatible");
-  if (process.env.OPENCREWBOT_OLLAMA_ENABLED === "1" && trustedOllamaEndpoint(process.env.OPENCREWBOT_OLLAMA_BASE_URL)) ids.push("ollama");
+  if (process.env.OPENCREWBOT_PUBLIC_DEMO !== "1" && process.env.OPENCREWBOT_OLLAMA_ENABLED === "1" && trustedOllamaEndpoint(process.env.OPENCREWBOT_OLLAMA_BASE_URL)) ids.push("ollama");
   return ids;
 }
+
+export async function hasConfiguredLiveProvider(): Promise<boolean> {
+  return (await configuredProviderIds()).some((id) => id !== "mock");
+}
 export async function listProviders(): Promise<ModelProviderStatus[]> {
-  const nebiusModels = await listModels();
+  const [nebiusModels, configuredIds, visitorStatus] = await Promise.all([listModels(), configuredProviderIds(), visitorProviderStatus()]);
   return (Object.keys(PROVIDERS) as ModelProviderId[]).map((id) => {
-    const configured = configuredProviderIds().includes(id);
-    const models = id === "nebius" ? nebiusModels : id === "mock" ? [{ id:"mock", label:"Deterministic mock", provider:"OpenCrewBot", context:0, tools:false, reasoning:false, vision:false, inputPerM:null, outputPerM:null, live:false }] : split(id === "ollama" ? process.env.OPENCREWBOT_OLLAMA_MODELS : process.env.OPENCREWBOT_OPENAI_COMPATIBLE_MODELS).map((model) => ({ id:model,label:model,provider:PROVIDERS[id].name,context:0,tools:false,reasoning:false,vision:false,inputPerM:null,outputPerM:null,live:false }));
-    return { ...PROVIDERS[id], models, status: id === "mock" ? "verified" : configured ? (id === "nebius" && keys.nebius() ? "configured-unverified" : "configured-unverified") : "unconfigured", lastVerifiedAt:null, error:null };
+    const configured = configuredIds.includes(id);
+    const ids = process.env.OPENCREWBOT_PUBLIC_DEMO === "1" && id === "openai-compatible" ? visitorStatus["openai-compatible"].models : split(id === "ollama" ? process.env.OPENCREWBOT_OLLAMA_MODELS : process.env.OPENCREWBOT_OPENAI_COMPATIBLE_MODELS);
+    const models = id === "nebius" ? nebiusModels : id === "mock" ? [{ id:"mock", label:"Deterministic mock", provider:"OpenCrewBot", context:0, tools:false, reasoning:false, vision:false, inputPerM:null, outputPerM:null, live:false }] : ids.map((model) => ({ id:model,label:model,provider:PROVIDERS[id].name,context:0,tools:false,reasoning:false,vision:false,inputPerM:null,outputPerM:null,live:false }));
+    return { ...PROVIDERS[id], models, status: id === "mock" ? "verified" : configured ? "configured-unverified" : "unconfigured", lastVerifiedAt:null, error:null };
   });
 }
 export function classifyTask(input: unknown): TaskCategory { const task = input && typeof input === "object" ? input as Record<string, unknown> : null; const text = typeof input === "string" ? input : typeof task?.instructions === "string" ? task.instructions : JSON.stringify(input ?? ""); if (/code|typescript|bug|repository/i.test(text)) return "coding"; if (/calcul|math|forecast|financial/i.test(text)) return "math"; if (/research|source|search/i.test(text)) return "research"; if (/plan|decompose/i.test(text)) return "planning"; if (/json|schema|structured/i.test(text)) return "structured"; if (/write|draft|email/i.test(text)) return "writing"; if (/tool|browser|mcp/i.test(text)) return "tools"; return "general"; }
 const CATEGORIES: TaskCategory[] = ["general", "planning", "research", "coding", "math", "writing", "structured", "tools"];
 
 /** Compatible model IDs are explicitly allowlisted by the owner. */
-export function allowedCompatibleModel(providerId: ModelProviderId, model: string): boolean {
+export async function allowedCompatibleModel(providerId: ModelProviderId, model: string): Promise<boolean> {
+  if (process.env.OPENCREWBOT_PUBLIC_DEMO === "1") {
+    const visitor = providerId === "nebius" || providerId === "openai-compatible" ? await visitorProvider(providerId) : undefined;
+    return Boolean(visitor && (providerId === "nebius" || visitor.models.includes(model)));
+  }
   if (providerId === "openai-compatible") return split(process.env.OPENCREWBOT_OPENAI_COMPATIBLE_MODELS).includes(model);
   if (providerId === "ollama") return split(process.env.OPENCREWBOT_OLLAMA_MODELS).includes(model);
   return providerId === "nebius";
 }
 
 export async function resolveModelRoutes(bot: Bot, taskInput?: unknown): Promise<ModelRoute[]> {
-  const config: AgentModelConfig = bot.modelConfig ?? { providerId:"nebius", primaryModel:bot.model, routingMode:"fixed" };
+  let config: AgentModelConfig = bot.modelConfig ?? { providerId:"nebius", primaryModel:bot.model, routingMode:"fixed" };
+  if (!bot.modelConfig && process.env.OPENCREWBOT_PUBLIC_DEMO === "1") {
+    const nebius = await visitorProvider("nebius");
+    const compatible = await visitorProvider("openai-compatible");
+    if (nebius) config = { providerId:"nebius", primaryModel:bot.model, routingMode:"fixed" };
+    else if (compatible?.models[0]) config = { providerId:"openai-compatible", primaryModel:compatible.models[0], routingMode:"fixed" };
+  }
   validateModelConfig(config);
   const category = classifyTask(taskInput);
   const primary = { providerId:config.providerId, model:config.primaryModel, preferredCategory:undefined as TaskCategory | undefined };
   const candidates = [primary, ...(config.fallbackModels ?? [])];
-  const configured = configuredProviderIds();
+  const configured = await configuredProviderIds();
   const compatible: typeof candidates = [];
   for (const candidate of candidates) {
     if (candidate.providerId === "mock" || !configured.includes(candidate.providerId) || (config.localOnly && candidate.providerId !== "ollama")) continue;
-    if (!allowedCompatibleModel(candidate.providerId, candidate.model)) continue;
+    if (!await allowedCompatibleModel(candidate.providerId, candidate.model)) continue;
     if (candidate.providerId === "nebius" && !(await findModel(candidate.model))) continue;
     if (!compatible.some((c) => c.providerId === candidate.providerId && c.model === candidate.model)) compatible.push({ ...candidate, preferredCategory:candidate.preferredCategory });
   }
+  if (!compatible.length && process.env.OPENCREWBOT_PUBLIC_DEMO === "1") return [{ providerId:"mock", model:"mock", category, fallbackAttempt:0, reason:"No live provider credentials are configured for this visitor workspace; using deterministic MOCK execution." }];
   if (!compatible.length) throw new Error("No configured, allowlisted live model satisfies this agent's settings.");
   const preferred = config.routingMode === "automatic" ? compatible.find((c) => c.preferredCategory === category) : undefined;
   const chosen = preferred ?? compatible.find((c) => c.providerId === primary.providerId && c.model === primary.model);

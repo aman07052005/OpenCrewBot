@@ -10,6 +10,7 @@ import type { Bot, Source } from "@/lib/shared/types";
 import { appendMemory, editMemory } from "./memory-files";
 import { publish } from "./bus";
 import { keys } from "./config";
+import { cachedVisitorCredential } from "./provider-credentials";
 import { mcpServerNames } from "./connectors";
 
 export const CODE_MODE_TOOL = "execute_typescript";
@@ -45,7 +46,7 @@ function memoryTools(botId: string): ToolsInput {
 }
 
 function webTools(): ToolsInput {
-  const apiKey = process.env.TAVILY_API_KEY;
+  const apiKey = process.env.OPENCREWBOT_PUBLIC_DEMO === "1" ? cachedVisitorCredential("tavily")?.apiKey : process.env.TAVILY_API_KEY;
   return {
     web_search: createTavilySearchTool({ apiKey }),
     read_page: createTavilyExtractTool({ apiKey }),

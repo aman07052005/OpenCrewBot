@@ -27,7 +27,7 @@ function configurationPrompt(description: string, modelIds: string[]): string {
 
 export function createLiveAgentFactoryGenerator(modelId = process.env.OPENCREWBOT_AGENT_FACTORY_MODEL?.trim() || DEFAULT_MODEL): AgentFactoryLiveGenerator {
   return async ({ description, modelIds }) => {
-    const route = globalProviderRoute("agent-factory", modelId);
+    const route = await globalProviderRoute("agent-factory", modelId);
     const started = Date.now();
     if (route.providerId === "nebius" && !modelIds.includes(route.model)) throw new Error(`Agent Factory model ${route.model} is not in the current model catalog.`);
     const result = route.providerId === "ollama"
@@ -37,7 +37,7 @@ export function createLiveAgentFactoryGenerator(modelId = process.env.OPENCREWBO
           id: "opencrewbot-agent-factory",
           name: "OpenCrewBot Agent Factory",
           instructions: "Generate safe agent configuration data. You do not create agents, assign permissions, or call tools.",
-          model: languageModelFor(route),
+          model: await languageModelFor(route),
         });
         return generator.generate(configurationPrompt(description, modelIds), {
           abortSignal: AbortSignal.timeout(60_000),

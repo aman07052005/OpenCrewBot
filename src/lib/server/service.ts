@@ -3,7 +3,8 @@ import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Bot, BotInput, ChatMessage, ConversationId, ConversationSummary, Room, RoomInput } from "@/lib/shared/types";
-import { DATA_DIR } from "./config";
+import { appDataDir } from "./config";
+import { workspaceId } from "./workspace-context";
 import { InputError } from "./errors";
 import * as store from "./db";
 import { publish } from "./bus";
@@ -22,16 +23,21 @@ export { InputError };
 
 // ── seeding and restart cleanup (once per process) ──────────────────────
 
-const g = globalThis as unknown as { __opencrewbotBoot?: Promise<void> };
+const g = globalThis as unknown as { __opencrewbotBoots?: Map<string, Promise<void>> };
 
 export function boot(): Promise<void> {
-  g.__opencrewbotBoot ??= (async () => {
+  const boots = (g.__opencrewbotBoots ??= new Map());
+  const key = workspaceId();
+  let current = boots.get(key);
+  if (current) return current;
+  current = (async () => {
     await sweepInterrupted();
     await seed();
     await seedPublicDemo();
     await recoverExecutionRuns(await store.db(), executionTaskExecutor);
   })();
-  return g.__opencrewbotBoot;
+  boots.set(key, current);
+  return current;
 }
 
 /** A turn that was streaming when the server stopped can't resume. Say so. */
@@ -48,10 +54,9 @@ async function sweepInterrupted() {
   }
 }
 
-const SEED_MARKER = join(DATA_DIR, ".seeded");
-
 async function seed() {
-  if (existsSync(SEED_MARKER)) return;
+  const seedMarker = join(appDataDir(), ".seeded");
+  if (existsSync(seedMarker)) return;
   const tools = { webSearch: true, memory: true, codeMode: false, browser: false, askUser: true };
   const scout = await createBot({
     name: "Scout",
@@ -101,7 +106,7 @@ async function seed() {
     responder: "auto",
     pinned: true,
   });
-  writeFileSync(SEED_MARKER, new Date().toISOString());
+  writeFileSync(seedMarker, new Date().toISOString());
 }
 
 // ── bots ────────────────────────────────────────────────────────────────

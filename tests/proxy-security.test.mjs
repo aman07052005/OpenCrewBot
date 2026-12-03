@@ -55,7 +55,7 @@ test("page-level Server Action POSTs remain protected in private and public-demo
   });
 });
 
-test("API host and origin checks remain active, and demo allowlist adds only visitor-scoped access", () => {
+test("API host and origin checks remain active, and public API requests get a visitor workspace", () => {
   withProxyEnv({ OPENCREWBOT_ALLOWED_HOSTS: HOST, OPENCREWBOT_PUBLIC_DEMO: "1" }, () => {
     const crossOriginApi = request("/api/bootstrap", {
       headers: { origin: "https://outside.example", "sec-fetch-site": "cross-site" },
@@ -70,9 +70,11 @@ test("API host and origin checks remain active, and demo allowlist adds only vis
     assert.match(allowedApi.headers.get("set-cookie") ?? "", /opencrewbot_demo_visitor=.*HttpOnly/i);
     assert.match(allowedApi.headers.get("x-middleware-override-headers") ?? "", /x-opencrewbot-demo-visitor/i);
 
-    const deniedApi = proxy(request("/api/connections", {
+    const allowedMutation = proxy(request("/api/connections", {
       headers: { origin: `https://${HOST}`, "sec-fetch-site": "same-origin" },
     }));
-    assert.equal(deniedApi.status, 403);
+    assert.equal(allowedMutation.status, 200);
+    assert.match(allowedMutation.headers.get("set-cookie") ?? "", /opencrewbot_demo_visitor=.*HttpOnly/i);
+    assert.match(allowedMutation.headers.get("x-middleware-override-headers") ?? "", /x-opencrewbot-demo-visitor/i);
   });
 });

@@ -4,7 +4,9 @@ import { approveExecutionTask, cancelExecutionRun, createExecutionRun, getExecut
 import { executionTaskExecutor } from "./execution-adapter";
 import { InputError } from "./errors";
 import { db, listBots } from "./db";
-import { configuredExecutionMode, isMock, keys } from "./config";
+import { configuredExecutionMode, keys } from "./config";
+import { hasConfiguredLiveProvider } from "./model-routing";
+import { workspaceId } from "./workspace-context";
 import {
   ChiefOfStaffRequestSchema,
   CreateChiefOfStaffRunSchema,
@@ -22,7 +24,6 @@ import { enabledReadToolCatalog } from "./mcp-servers.ts";
 import { expireActions } from "./approval-service.ts";
 import { validateSkillInput } from "./skills.ts";
 import { requirePublicDemoOwner } from "./public-demo";
-import { assertPublicDemoOpenRunCapacity, reservePublicDemoRun } from "./public-demo-limits";
 
 function engineError(error: unknown): never {
   throw new InputError(error instanceof Error ? error.message : "Invalid execution request.");
@@ -31,27 +32,15 @@ function engineError(error: unknown): never {
 export async function createRun(input: CreateExecutionRunInput, publicDemoOwner?: string) {
   const publicDemo = process.env.OPENCREWBOT_PUBLIC_DEMO === "1";
   if (publicDemo && !publicDemoOwner) throw new InputError("A public demo visitor session is required.");
-  if (publicDemo && (!input || !Array.isArray(input.tasks) || input.tasks.length > 8 || input.concurrencyLimit !== undefined && input.concurrencyLimit > 2)) {
-    throw new InputError("Public demo runs are limited to eight tasks and two concurrent tasks.");
-  }
-  const executionMode = (publicDemo ? "mock" : input?.executionMode ?? configuredExecutionMode()) as ExecutionMode;
+  const executionMode = (publicDemo ? input?.executionMode ?? "mock" : input?.executionMode ?? configuredExecutionMode()) as ExecutionMode;
   const bots = await listBots();
   const botIds = new Set(bots.map((bot) => bot.id));
   for (const task of input?.tasks ?? []) {
     if (!botIds.has(task.agentId)) throw new InputError(`Task ${task.key} refers to an unknown bot: ${task.agentId}.`);
-    if (publicDemo) {
-      const assigned = bots.find((bot) => bot.id === task.agentId)!;
-      if (!["scout", "quill", "atlas"].includes(assigned.handle)) throw new InputError("Public demo workflows can use only the seeded Scout, Quill, and Atlas agents.");
-      if (!task.skillId || task.externalAction) throw new InputError("Public demo tasks must use a registered deterministic skill; external actions are disabled.");
-      if (task.input && typeof task.input === "object" && "externalAction" in task.input) throw new InputError("External actions are disabled in public demo mode.");
-      if (task.maxAttempts !== undefined && task.maxAttempts > 2) throw new InputError("Public demo tasks allow at most two attempts.");
-      if (task.timeoutMs !== undefined && task.timeoutMs > 30_000) throw new InputError("Public demo task timeouts are limited to 30 seconds.");
-      if (input.planningMode === "live") throw new InputError("Live planning is disabled in public demo mode.");
-    }
     if (task.skillId) {
       if (!EXECUTABLE_SKILL_IDS.includes(task.skillId as never)) throw new InputError(`Task ${task.key} refers to an unknown skill.`);
       const assigned = bots.find((bot) => bot.id === task.agentId)!;
-      if (!assigned.agentConfig?.skillIds.includes(task.skillId) && !(publicDemo && ["scout", "quill", "atlas"].includes(assigned.handle))) throw new InputError(`Task ${task.key} assigns a skill disabled for its agent.`);
+      if (!assigned.agentConfig?.skillIds.includes(task.skillId)) throw new InputError(`Task ${task.key} assigns a skill disabled for its agent.`);
       try { validateSkillInput(task.skillId as never, task.skillInput); } catch (error) { throw new InputError(`Task ${task.key} has invalid skill input: ${error instanceof Error ? error.message : "validation failed"}.`); }
       task.input = { ...(task.input && typeof task.input === "object" ? task.input as Record<string, unknown> : {}), skillId: task.skillId, skillInput: task.skillInput };
     }
@@ -67,11 +56,7 @@ export async function createRun(input: CreateExecutionRunInput, publicDemoOwner?
   }
   try {
     const client = await db();
-    if (publicDemo) {
-      await assertPublicDemoOpenRunCapacity(client);
-      await reservePublicDemoRun(client, publicDemoOwner!);
-    }
-    const run = await createExecutionRun(client, { ...input, executionMode, ...(publicDemo ? { concurrencyLimit: Math.min(input.concurrencyLimit ?? 2, 2) } : {}) }, undefined, publicDemo ? publicDemoOwner : undefined);
+    const run = await createExecutionRun(client, { ...input, executionMode }, undefined, publicDemo ? publicDemoOwner : undefined);
     await prepareExecutionActions(client, run, bots);
     return (await getExecutionRun(client, run.id))!;
   } catch (error) {
@@ -85,7 +70,7 @@ export async function synchronizeActionExecution(action: ActionRequest): Promise
   if (!link?.shouldResume) return;
   const run = await getExecutionRun(client, link.runId);
   if (run && run.status === "blocked") {
-    requireLiveKey(run.executionMode);
+    await requireLiveKey(run.executionMode);
     await startExecutionRun(client, run.id, executionTaskExecutor(run.executionMode));
   }
 }
@@ -97,8 +82,8 @@ export async function planChiefOfStaffRequest(input: unknown) {
   } catch (error) {
     throw new InputError(error instanceof Error ? error.message : "Invalid Chief of Staff request.");
   }
-  if (request.planningMode === "live" && isMock()) {
-    throw new InputError("Live planning requires an owner-configured live provider. Select mock planning for a deterministic development plan; no fallback is performed.");
+  if (request.planningMode === "live" && !await hasConfiguredLiveProvider()) {
+    throw new InputError("Live planning needs provider credentials authorized for this workspace. Add them in Models & usage, or choose MOCK planning.");
   }
   try {
     const agents = discoverAgentCapabilities(await listBots(), { tavilyAvailable: keys.tavily(), mcpReadTools: await enabledReadToolCatalog() });
@@ -125,7 +110,7 @@ export async function createChiefOfStaffRun(input: unknown) {
     const agents = discoverAgentCapabilities(bots, { tavilyAvailable: keys.tavily(), mcpReadTools: await enabledReadToolCatalog() });
     validateChiefOfStaffPlan(request.plan, agents);
     const executionInput = toExecutionRunInput(request, agents);
-    return await createRun(executionInput);
+    return await createRun(executionInput, process.env.OPENCREWBOT_PUBLIC_DEMO === "1" ? workspaceId() : undefined);
   } catch (error) {
     if (error instanceof InputError) throw error;
     throw new InputError(error instanceof Error ? error.message : "The Chief of Staff plan could not be saved.");
@@ -173,7 +158,7 @@ export async function startRun(id: string, publicDemoOwner?: string) {
   const client = await db();
   const existing = await getExecutionRun(client, id, publicDemoOwner);
   if (!existing) throw new InputError("Execution run not found.");
-  requireLiveKey(existing.executionMode);
+  await requireLiveKey(existing.executionMode);
   const run = await startExecutionRun(client, id, executionTaskExecutor(existing.executionMode));
   if (!run) throw new InputError("Execution run not found.");
   if (!["running", "blocked", "completed", "failed", "cancelled"].includes(run.status)) throw new InputError(`Execution run cannot be started from ${run.status}.`);
@@ -185,7 +170,7 @@ export async function approveTask(runId: string, taskId: string, publicDemoOwner
   const client = await db();
   const run = await getExecutionRun(client, runId, publicDemoOwner);
   if (!run) throw new InputError("Execution run not found.");
-  requireLiveKey(run.executionMode);
+  await requireLiveKey(run.executionMode);
   const task = await approveExecutionTask(client, runId, taskId, executionTaskExecutor(run.executionMode));
   if (!task) throw new InputError("Task is not awaiting approval in this execution run.");
   return task;
@@ -201,8 +186,10 @@ export async function rejectTask(runId: string, taskId: string, publicDemoOwner?
   return task;
 }
 
-function requireLiveKey(mode: ExecutionMode): void {
-  if (mode === "live" && isMock()) throw new InputError("This run is configured for live execution. Configure an owner-selected live provider and restart; mock output will not be substituted.");
+async function requireLiveKey(mode: ExecutionMode): Promise<void> {
+  if (mode === "live" && !await hasConfiguredLiveProvider()) throw new InputError(process.env.OPENCREWBOT_PUBLIC_DEMO === "1"
+    ? "LIVE execution needs provider credentials authorized for this visitor workspace. Add them in Models & usage, or select MOCK for immediate execution."
+    : "This run is configured for live execution. Configure an owner-selected live provider and restart; mock output will not be substituted.");
 }
 
 export async function cancelRun(id: string, publicDemoOwner?: string) {

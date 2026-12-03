@@ -3,7 +3,8 @@ import type { Bot, ChiefOfStaffPlan } from "../shared/types";
 import type { CollaborationDraft, CollaborationSession, RoomInstallResult } from "../shared/collaboration";
 import { ChiefOfStaffPlanSchema, discoverAgentCapabilities, planChiefOfStaff, validateChiefOfStaffPlan } from "./chief-of-staff";
 import { createLiveChiefOfStaffPlanGenerator } from "./chief-of-staff-model";
-import { isMock, keys } from "./config";
+import { keys } from "./config";
+import { hasConfiguredLiveProvider } from "./model-routing";
 import * as store from "./db";
 import { InputError } from "./errors";
 import { cancelRun, startRun } from "./execution-service";
@@ -34,8 +35,8 @@ async function roomMembers(roomId: string, ids: string[]): Promise<Bot[]> {
   if (!room) throw new Error("Room not found.");
   return assertParticipants(ids, room.memberIds, await store.listBots());
 }
-function requireLive(mode: "mock" | "live") {
-  if (mode === "live" && isMock()) throw new Error("LIVE requires an owner-configured live provider. No mock fallback is performed.");
+async function requireLive(mode: "mock" | "live") {
+  if (mode === "live" && !await hasConfiguredLiveProvider()) throw new Error("LIVE needs provider credentials authorized for this workspace. Add them in Models & usage, or select MOCK.");
 }
 function checkedPlan(draft: CollaborationDraft, members: Bot[]): ChiefOfStaffPlan {
   if (draft.mode !== draft.plan.planningMode) throw new Error("Planning and execution mode must match.");
@@ -45,7 +46,7 @@ export async function collaborationPlan(roomId: string, input: unknown) {
   return validated(async () => {
     const req = RequestSchema.parse(input);
     const members = await roomMembers(roomId, req.memberIds);
-    requireLive(req.mode);
+    await requireLive(req.mode);
     const plan = await planChiefOfStaff({ instruction: req.instruction, planningMode: req.mode }, { agents: discoverAgentCapabilities(members, { tavilyAvailable: keys.tavily() }), generateLivePlan: req.mode === "live" ? createLiveChiefOfStaffPlanGenerator() : undefined });
     return { ...req, plan };
   });
@@ -54,7 +55,7 @@ export async function newCollaboration(roomId: string, input: unknown) {
   return validated(async () => {
     const draft = DraftSchema.parse(input);
     const members = await roomMembers(roomId, draft.memberIds);
-    requireLive(draft.mode);
+    await requireLive(draft.mode);
     return createSession(await store.db(), roomId, { ...draft, plan: checkedPlan(draft, members) }, members);
   });
 }
@@ -100,7 +101,7 @@ export async function collaborationAction(roomId: string, id: string, input: unk
         return inspectCollaboration(roomId, id);
       }
       const members = await roomMembers(roomId, session.memberIds);
-      requireLive(session.mode);
+      await requireLive(session.mode);
       switch (action.action) {
         case "start-auto": {
           if (session.revisionToken) throw new Error("An instruction revision is open. Save or discard it before enabling automatic progression.");
@@ -153,7 +154,7 @@ export async function tickAutomaticCollaborations(): Promise<void> {
         continue;
       }
       const members = await roomMembers(roomId, session.memberIds);
-      requireLive(session.mode);
+      await requireLive(session.mode);
       await advanceAutomatically(client, session, members, startRun);
     } catch {
       await setAutomaticAdvance(client, id, false, "Automatic progression stopped. Review the stage, participant settings and provider configuration before resuming.");

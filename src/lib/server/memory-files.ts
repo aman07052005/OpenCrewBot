@@ -3,7 +3,7 @@
 // every turn and changes it through two small tools.
 import { mkdirSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { DATA_DIR, WORKSPACES_DIR } from "./config";
+import { appDataDir } from "./config";
 import { saveMemoryDocument, redactSecrets } from "./memory-store";
 export { redactSecrets } from "./memory-store";
 
@@ -11,7 +11,7 @@ export { redactSecrets } from "./memory-store";
 export const MEMORY_PROMPT_LIMIT = { lines: 200, bytes: 16 * 1024 };
 
 export function workspaceDir(botId: string): string {
-  const dir = join(WORKSPACES_DIR, botId.replace(/[^a-zA-Z0-9_-]/g, ""));
+  const dir = join(appDataDir(), "workspaces", botId.replace(/[^a-zA-Z0-9_-]/g, ""));
   mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -26,7 +26,7 @@ export function readMemory(botId: string): string {
 }
 
 export function writeMemory(botId: string, content: string, actor = "owner", reason = "Update agent Markdown memory"): string {
-  return saveMemoryDocument(DATA_DIR, { scope: "agent", id: botId }, { content, actor, reason }).content;
+  return saveMemoryDocument(appDataDir(), { scope: "agent", id: botId }, { content, actor, reason }).content;
 }
 
 export function deleteWorkspace(botId: string): void {

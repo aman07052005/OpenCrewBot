@@ -3,6 +3,7 @@
 // the work itself. Any failure (no key, timeout, HTTP error, odd answer) returns
 // null and the room falls back to its lead.
 import type { Bot, Room } from "@/lib/shared/types";
+import { cachedVisitorCredential } from "./provider-credentials";
 
 const JEV_URL = "https://api.typesafe.ai/v1/systemone";
 const TIMEOUT_MS = 2500;
@@ -23,7 +24,7 @@ interface JevChoiceAnswer {
 }
 
 export async function pickResponders(room: Room, members: Bot[], recentLines: string[], message: string): Promise<JevPick | null> {
-  const apiKey = process.env.TYPESAFE_API_KEY;
+  const apiKey = process.env.OPENCREWBOT_PUBLIC_DEMO === "1" ? cachedVisitorCredential("typesafe")?.apiKey : process.env.TYPESAFE_API_KEY;
   if (!apiKey || members.length === 0) return null;
 
   const criteria: Record<string, string> = {};

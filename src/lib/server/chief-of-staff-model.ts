@@ -29,7 +29,7 @@ function plannerPrompt(instruction: string, agents: AgentCapability[]): string {
 
 export function createLiveChiefOfStaffPlanGenerator(modelId = process.env.OPENCREWBOT_PLANNER_MODEL?.trim() || DEFAULT_MODEL): LivePlanGenerator {
   return async ({ instruction, agents }) => {
-    const route = globalProviderRoute("planner", modelId);
+    const route = await globalProviderRoute("planner", modelId);
     if (route.providerId !== "ollama" && route.providerId !== "mock" && agents.some((agent) => agent.localOnly)) throw new Error("Selected local-only agents cannot have their configuration sent to a hosted planning provider. Use the local planner or deselect those agents.");
     const started = Date.now();
     const result = route.providerId === "ollama"
@@ -39,7 +39,7 @@ export function createLiveChiefOfStaffPlanGenerator(modelId = process.env.OPENCR
           id: "opencrewbot-chief-of-staff-planner",
           name: "Chief of Staff Planner",
           instructions: "You plan business work for an owner and select only from the supplied OpenCrewBot agents. You do not execute tasks or call tools.",
-          model: languageModelFor(route),
+          model: await languageModelFor(route),
         });
         return planner.generate(plannerPrompt(instruction, agents), {
           abortSignal: AbortSignal.timeout(60_000),

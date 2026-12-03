@@ -1,9 +1,11 @@
+import { connection } from "next/server";
 import type { CreateExecutionRunInput } from "@/lib/server/execution-engine";
 import { body, handle } from "@/lib/server/http";
 import { createRun, runs } from "@/lib/server/execution-service";
 import { publicDemoOwner } from "@/lib/server/public-demo";
 
 export async function GET(request: Request) {
+  await connection();
   return handle(async () => {
     const demoOwner = publicDemoOwner(request);
     if (process.env.OPENCREWBOT_PUBLIC_DEMO === "1" && !demoOwner) return Response.json({ error: "Public demo visitor session is required." }, { status: 403 });
@@ -14,7 +16,7 @@ export async function GET(request: Request) {
     const beforeCreatedAt = new URL(request.url).searchParams.get("beforeCreatedAt");
     const beforeId = new URL(request.url).searchParams.get("beforeId");
     const before = beforeCreatedAt && beforeId ? { createdAt: beforeCreatedAt, id: beforeId } : undefined;
-    return { runs: await runs(demoOwner ? Math.min(limit, 20) : limit, offset, before, demoOwner) };
+    return { runs: await runs(limit, offset, before, demoOwner) };
   });
 }
 

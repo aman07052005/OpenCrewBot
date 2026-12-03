@@ -4,7 +4,8 @@ import type { CreateExecutionRunInput, CreateScheduledWorkflowInput, ScheduledOc
 import { db, listBots } from "./db";
 import { createExecutionRun, getExecutionRun, startExecutionRun } from "./execution-engine";
 import { executionTaskExecutor } from "./execution-adapter";
-import { isMock } from "./config";
+import { hasConfiguredLiveProvider } from "./model-routing";
+import { workspaceId } from "./workspace-context";
 import { InputError } from "./errors";
 import { nextWorkflowRun, validateTimezone, validateWorkflowSchedule } from "./workflow-schedule";
 import { resolveModelRoutes } from "./model-routing";
@@ -110,12 +111,12 @@ async function launchOccurrence(client: Client, workflow: ScheduledWorkflow, occ
   if (!claimed.rows[0]) return;
   try {
     const validated = await validatePlan(workflow.plan);
-    if (validated.plan.executionMode === "live" && isMock()) throw new InputError("Scheduled LIVE workflow requires an owner-configured live provider; no mock fallback was used.");
+    if (validated.plan.executionMode === "live" && !await hasConfiguredLiveProvider()) throw new InputError("Scheduled LIVE workflow needs provider credentials authorized for this workspace. Add them in Models & usage.");
     const run = await createExecutionRun(client, validated.plan, (runId): InStatement[] => [
       { sql: "UPDATE execution_runs SET scheduled_workflow_id=?,schedule_trigger=? WHERE id=?", args: [workflow.id, occurrence.trigger, runId] },
       { sql: "UPDATE scheduled_workflow_occurrences SET status='started',run_id=? WHERE id=? AND status='creating'", args: [runId, occurrence.id] },
       { sql: "UPDATE scheduled_workflows SET last_executed_at=?,last_run_id=?,last_run_status='pending',last_error=NULL,updated_at=? WHERE id=?", args: [iso(), runId, iso(), workflow.id] },
-    ]);
+    ], process.env.OPENCREWBOT_PUBLIC_DEMO === "1" ? workspaceId() : undefined);
     await startExecutionRun(client, run.id, executionTaskExecutor(run.executionMode));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

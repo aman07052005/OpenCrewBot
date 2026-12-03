@@ -1,7 +1,8 @@
+import { connection } from "next/server";
 import { body, handle } from "@/lib/server/http";
 import { getBot } from "@/lib/server/db";
 import { publish } from "@/lib/server/bus";
-import { DATA_DIR } from "@/lib/server/config";
+import { appDataDir } from "@/lib/server/config";
 import { readMemoryDocument } from "@/lib/server/memory-store";
 import { MEMORY_PROMPT_LIMIT, memoryPath, writeMemory } from "@/lib/server/memory-files";
 import { InputError } from "@/lib/server/service";
@@ -11,10 +12,11 @@ async function requireBot(id: string) {
 }
 
 export async function GET(_request: Request, ctx: RouteContext<"/api/bots/[id]/memory">) {
+  await connection();
   const { id } = await ctx.params;
   return handle(async () => {
     await requireBot(id);
-    const doc = readMemoryDocument(DATA_DIR, { scope: "agent", id });
+    const doc = readMemoryDocument(appDataDir(), { scope: "agent", id });
     return { content: doc.content, revision: doc.revision, path: memoryPath(id), limit: MEMORY_PROMPT_LIMIT };
   });
 }

@@ -2,7 +2,7 @@ import { deterministicMockExecutor, type ExecutionMode, type TaskExecutor } from
 import { db, getBot, getRoom } from "./db";
 import { collaborationContext } from "./collaboration-protocol";
 import { runIsolatedExecutionTask } from "./runtime";
-import { DATA_DIR } from "./config";
+import { appDataDir } from "./config";
 import { collectSharedMemory, sharedMemoryPrompt, attachMockMemory } from "./memory-store";
 import type { ExecutionTask } from "./execution-engine";
 import type { Bot } from "@/lib/shared/types";
@@ -21,7 +21,7 @@ async function verifiedRoomId(task: ExecutionTask): Promise<string | undefined> 
   return room.id;
 }
 async function loadMemory(task: ExecutionTask, bot: Bot) {
-  return bot.tools.memory ? sharedMemoryPrompt(collectSharedMemory(DATA_DIR, await verifiedRoomId(task))) : "";
+  return bot.tools.memory ? sharedMemoryPrompt(collectSharedMemory(appDataDir(), await verifiedRoomId(task))) : "";
 }
 
 /** Choose the persisted run mode without ever falling back from live to mock. */
@@ -42,14 +42,13 @@ export function executionTaskExecutor(mode: ExecutionMode): TaskExecutor {
     if (typeof skillId === "string") {
       if (!EXECUTABLE_SKILL_IDS.includes(skillId as never)) throw new Error(`Unknown skill ${skillId}.`);
       const bot = await getBot(task.agentId);
-      const publicDemoSeed = process.env.OPENCREWBOT_PUBLIC_DEMO === "1" && Boolean(bot && ["scout", "quill", "atlas"].includes(bot.handle));
-      if (!bot || !bot.agentConfig?.skillIds.includes(skillId) && !publicDemoSeed) throw new Error(`Assigned agent is not authorized to use ${skillId}.`);
+      if (!bot || !bot.agentConfig?.skillIds.includes(skillId)) throw new Error(`Assigned agent is not authorized to use ${skillId}.`);
       return executeSkill(skillId as never, input!.skillInput, mode);
     }
     const result = await base.execute(task, context);
     if (mode !== "mock") return result;
     const bot = await getBot(task.agentId);
     if (!bot?.tools.memory || !result || typeof result !== "object") return result;
-    return attachMockMemory(DATA_DIR, bot.id, roomId, result as Record<string, unknown>);
+    return attachMockMemory(appDataDir(), bot.id, roomId, result as Record<string, unknown>);
   } };
 }

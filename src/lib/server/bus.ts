@@ -1,13 +1,17 @@
 // In-process fan-out of server events to every open SSE connection.
 import type { ServerEvent } from "@/lib/shared/types";
+import { workspaceId } from "./workspace-context.ts";
 
 type Listener = (event: ServerEvent) => void;
 
-const g = globalThis as unknown as { __opencrewbotBus?: Set<Listener> };
+type Subscription = { workspace: string; listener: Listener };
+const g = globalThis as unknown as { __opencrewbotBus?: Set<Subscription> };
 const listeners = (g.__opencrewbotBus ??= new Set());
 
 export function publish(event: ServerEvent): void {
-  for (const listener of listeners) {
+  const workspace = workspaceId();
+  for (const { workspace: subscriberWorkspace, listener } of listeners) {
+    if (workspace !== subscriberWorkspace) continue;
     try {
       listener(event);
     } catch {
@@ -17,6 +21,7 @@ export function publish(event: ServerEvent): void {
 }
 
 export function subscribe(listener: Listener): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  const subscription = { workspace: workspaceId(), listener };
+  listeners.add(subscription);
+  return () => listeners.delete(subscription);
 }

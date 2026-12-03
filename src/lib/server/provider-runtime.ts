@@ -3,6 +3,7 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { ModelProviderId, ModelRoute } from "@/lib/shared/types";
 import { costUsd, findModel } from "./models.ts";
 import { allowedCompatibleModel } from "./model-routing.ts";
+import { visitorProvider } from "./provider-credentials.ts";
 
 export interface ProviderUsage { inputTokens: number | null; outputTokens: number | null; totalTokens: number | null; cachedInputTokens: number | null; reasoningTokens: number | null; }
 export function extractProviderUsage(value: unknown): ProviderUsage {
@@ -50,25 +51,51 @@ function pinnedFetch(settings: ProviderSettings): typeof fetch {
 }
 
 /** Creates an actual AI SDK language model; configuration is entirely server-owned. */
-export function languageModelFor(route: ModelRoute) {
-  if (route.providerId === "nebius") return `nebius/${route.model}`;
+export async function languageModelFor(route: ModelRoute) {
+  if (route.providerId === "nebius" && process.env.OPENCREWBOT_PUBLIC_DEMO !== "1") return `nebius/${route.model}`;
   if (route.providerId === "mock") throw new Error("MOCK is not a fallback for LIVE inference.");
-  if (!allowedCompatibleModel(route.providerId, route.model)) throw new Error("Model is not in the owner-configured allowlist.");
+  if (!await allowedCompatibleModel(route.providerId, route.model)) throw new Error("Model is not in the visitor-configured provider allowlist.");
+  if (process.env.OPENCREWBOT_PUBLIC_DEMO === "1" && (route.providerId === "nebius" || route.providerId === "openai-compatible")) {
+    const config = await visitorProvider(route.providerId);
+    if (!config) throw new Error("Provider credentials are required for this visitor workspace.");
+    const baseURL = route.providerId === "nebius" ? "https://api.tokenfactory.nebius.com/v1" : ("baseURL" in config ? config.baseURL : undefined);
+    if (!baseURL) throw new Error("The OpenAI-compatible provider URL is missing.");
+    return createOpenAICompatible({ name: route.providerId, baseURL, apiKey: config.apiKey, includeUsage: true, fetch: pinnedFetch({ baseURL, apiKey: config.apiKey, local: false }) }).chatModel(route.model);
+  }
+  if (!await allowedCompatibleModel(route.providerId, route.model)) throw new Error("Model is not in the owner-configured allowlist.");
   const settings = endpointFor(route.providerId);
   return createOpenAICompatible({ name: route.providerId, baseURL: settings.baseURL, apiKey: settings.apiKey, includeUsage: true, fetch: pinnedFetch(settings) }).chatModel(route.model);
 }
 /** Native JSON-schema format for local tool-free planning and factory generation. */
 export function generateLocalStructured(route: ModelRoute, system: string, prompt: string, schema: object, limits?: { timeoutMs?: number; maxOutputTokens?: number }) {
-  if (route.providerId !== "ollama" || !allowedCompatibleModel("ollama", route.model)) throw new Error("Local model is not in the owner-configured allowlist.");
-  const settings = endpointFor("ollama");
-  return requestOllamaStructured(settings.baseURL, route.model, system, prompt, schema, pinnedFetch(settings), limits);
+  return (async () => {
+    if (route.providerId !== "ollama" || !await allowedCompatibleModel("ollama", route.model)) throw new Error("Local model is not in the owner-configured allowlist.");
+    const settings = endpointFor("ollama");
+    return requestOllamaStructured(settings.baseURL, route.model, system, prompt, schema, pinnedFetch(settings), limits);
+  })();
 }
-export async function verifyProviderConnection(providerId: Exclude<ModelProviderId, "mock" | "nebius">): Promise<{ models: string[] }> {
-  const settings = endpointFor(providerId);
+export async function verifyProviderConnection(providerId: Exclude<ModelProviderId, "mock">): Promise<{ models: string[] }> {
+  let settings: ProviderSettings;
+  if (process.env.OPENCREWBOT_PUBLIC_DEMO === "1" && (providerId === "nebius" || providerId === "openai-compatible")) {
+    const config = await visitorProvider(providerId);
+    if (!config) throw new Error("Set provider credentials in Models & usage before verifying.");
+    const baseURL = providerId === "nebius" ? "https://api.tokenfactory.nebius.com/v1" : ("baseURL" in config ? config.baseURL : undefined);
+    if (!baseURL) throw new Error("The OpenAI-compatible provider URL is missing.");
+    settings = { baseURL, apiKey: config.apiKey, local: false };
+  } else {
+    if (providerId === "nebius") throw new Error("Nebius credentials are not configured for this visitor workspace.");
+    settings = endpointFor(providerId);
+  }
   const response = await pinnedFetch(settings)(new URL("models", `${settings.baseURL}/`), { headers: settings.apiKey ? { Authorization: `Bearer ${settings.apiKey}` } : {}, signal: AbortSignal.timeout(8_000) });
   if (!response.ok) throw new Error(`Provider verification failed (${response.status}).`);
   const body = await response.json() as { data?: Array<{ id?: string }> };
-  return { models: (body.data ?? []).map((row) => row.id).filter((id): id is string => Boolean(id)).slice(0, 200) };
+  const models = (body.data ?? []).map((row) => row.id).filter((id): id is string => Boolean(id)).slice(0, 200);
+  if (process.env.OPENCREWBOT_PUBLIC_DEMO === "1" && providerId === "openai-compatible") {
+    const configured = await visitorProvider(providerId);
+    const allowed = new Set(configured?.models ?? []);
+    return { models: models.filter((model) => allowed.has(model)) };
+  }
+  return { models };
 }
 export function isTransientModelError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
@@ -77,7 +104,17 @@ export function isTransientModelError(error: unknown): boolean {
 }
 
 /** Owner-only global route for one-shot planning/configuration inference. */
-export function globalProviderRoute(kind: "planner" | "agent-factory", fallbackModel: string): ModelRoute {
+export function globalProviderRoute(kind: "planner" | "agent-factory", fallbackModel: string): ModelRoute | Promise<ModelRoute> {
+  if (process.env.OPENCREWBOT_PUBLIC_DEMO === "1") {
+    return (async () => {
+      const nebius = await visitorProvider("nebius");
+      const compatible = await visitorProvider("openai-compatible");
+      const providerId = nebius ? "nebius" : compatible ? "openai-compatible" : undefined;
+      const model = nebius ? fallbackModel : compatible?.models[0];
+      if (!providerId || !model) throw new Error("Add an authorized provider credential in Models & usage before choosing LIVE planning or generation.");
+      return { providerId, model, category: kind === "planner" ? "planning" : "structured", fallbackAttempt: 0, reason: "Visitor-selected " + kind + " provider." };
+    })();
+  }
   const prefix = kind === "planner" ? "OPENCREWBOT_PLANNER" : "OPENCREWBOT_AGENT_FACTORY";
   const providerId = (process.env[`${prefix}_PROVIDER`] ?? "nebius") as ModelProviderId;
   const model = process.env[`${prefix}_MODEL`]?.trim() || fallbackModel;

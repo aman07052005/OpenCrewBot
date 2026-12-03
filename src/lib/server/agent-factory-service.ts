@@ -16,7 +16,7 @@ export interface AgentFactoryDependencies {
   createBot: (input: BotInput) => Promise<Bot>;
   listModels: () => Promise<ModelOption[]>;
   defaultModel: string;
-  hasLiveKey: () => boolean;
+  hasLiveKey: () => boolean | Promise<boolean>;
   liveGenerator?: AgentFactoryLiveGenerator;
   redactSecrets?: (value: string) => string;
 }
@@ -76,8 +76,8 @@ export function createAgentFactoryService(dependencies: AgentFactoryDependencies
     } catch (error) {
       throw new AgentFactoryError(errorMessage(error));
     }
-    if (request.generationMode === "live" && !dependencies.hasLiveKey()) {
-      throw new AgentFactoryError("Live agent generation requires an owner-configured live provider. Select mock mode for a deterministic configuration; no fallback is performed.");
+    if (request.generationMode === "live" && !await dependencies.hasLiveKey()) {
+      throw new AgentFactoryError("Live agent generation requires provider credentials authorized for this workspace. Add them in Models & usage, or select mock mode.");
     }
     const description = redact(request.description);
     const [bots, models] = await Promise.all([dependencies.listBots(), dependencies.listModels()]);

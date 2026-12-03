@@ -9,7 +9,7 @@ import { assertPublicDemoOpenRunCapacity, PUBLIC_DEMO_LIMITS, reservePublicDemoR
 const runId = "123e4567-e89b-42d3-a456-426614174000";
 const taskId = "123e4567-e89b-42d3-a456-426614174001";
 
-test("public demo HTTP allowlist accepts only the execution surface and its methods", () => {
+test("public visitor sessions can use the full API surface after visitor scoping", () => {
   const allowed = [
     ["GET", "/api/bootstrap"],
     ["GET", "/api/skills"],
@@ -24,19 +24,18 @@ test("public demo HTTP allowlist accepts only the execution surface and its meth
   for (const [method, path] of allowed) assert.equal(isPublicDemoOperation(method, path), true, `${method} ${path}`);
 
   const denied = [
-    ["GET", "/api/connections"],
-    ["POST", "/api/connections/mcp"],
-    ["GET", "/api/models/providers"],
-    ["PATCH", "/api/models/providers/nebius"],
-    ["POST", "/api/integrations/github"],
-    ["POST", "/api/integrations/mcp/server/tool"],
-    ["PUT", "/api/memory"],
-    ["POST", `/api/execution-runs/${runId}/tasks`],
     ["HEAD", "/api/bootstrap"],
     ["OPTIONS", "/api/execution-runs"],
-    ["POST", `/api/execution-runs/${runId}/tasks/${taskId}/approve/extra`],
+    ["POST", "/login"],
+    ["POST", "/apiary/bootstrap"],
   ];
   for (const [method, path] of denied) assert.equal(isPublicDemoOperation(method, path), false, `${method} ${path}`);
+  for (const [method, path] of [
+    ["GET", "/api/connections"], ["POST", "/api/connections/mcp"], ["GET", "/api/models/providers"],
+    ["PATCH", "/api/models/providers/nebius"], ["POST", "/api/integrations/github"],
+    ["POST", "/api/integrations/mcp/server/tool"], ["PUT", "/api/memory"],
+    ["POST", `/api/execution-runs/${runId}/tasks`],
+  ]) assert.equal(isPublicDemoOperation(method, path), true, `${method} ${path}`);
 });
 
 test("execution run history and detail are isolated by the public demo visitor owner", async (t) => {

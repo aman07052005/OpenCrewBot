@@ -2,6 +2,8 @@
 // Mastra's model router uses) keeps the picker useful before a key is added;
 // with NEBIUS_API_KEY set, the live Token Factory list decides what's available.
 import type { ModelOption } from "@/lib/shared/types";
+import { keys } from "./config.ts";
+import { visitorProvider } from "./provider-credentials.ts";
 
 export const DEFAULT_MODEL = "MiniMaxAI/MiniMax-M3";
 
@@ -53,6 +55,7 @@ const g = globalThis as unknown as { __opencrewbotModels?: { at: number; options
 const LIVE_TTL_MS = 10 * 60 * 1000;
 
 async function fetchLive(): Promise<ModelOption[] | null> {
+  if (!keys.nebius()) return null;
   const key = process.env.NEBIUS_API_KEY;
   if (!key) return null;
   try {
@@ -95,6 +98,11 @@ async function fetchLive(): Promise<ModelOption[] | null> {
 
 /** The catalog, live from Token Factory when a key is set. `fresh` skips the 10-minute cache. */
 export async function listModels(fresh = false): Promise<ModelOption[]> {
+  if (process.env.OPENCREWBOT_PUBLIC_DEMO === "1") {
+    const config = await visitorProvider("openai-compatible");
+    const visitorModels = (config?.models ?? []).map((id) => ({ id, label: label(id), provider: "OpenAI-compatible", context: 0, tools: false, reasoning: false, vision: false, inputPerM: null, outputPerM: null, live: true } satisfies ModelOption));
+    return [...staticOptions, ...visitorModels].sort((a, b) => Number(b.tools) - Number(a.tools) || a.id.localeCompare(b.id));
+  }
   const cached = g.__opencrewbotModels;
   if (!fresh && cached && Date.now() - cached.at < LIVE_TTL_MS) return cached.options;
   const live = await fetchLive();

@@ -1,7 +1,8 @@
 // App storage: bots, rooms, and the chat transcript the UI shows. Mastra keeps
 // its own store (mastra.db) for each bot's model-facing thread history.
 import { createClient, type Client } from "@libsql/client";
-import { APP_DB_URL } from "./config";
+import { APP_DB_URL, appDbUrl } from "./config";
+import { workspaceId } from "./workspace-context";
 import type { Bot, ChatMessage, ConversationId, Room } from "@/lib/shared/types";
 import { migrateExecutionSchema } from "./execution-schema";
 import { migrateCollaborationSchema } from "./collaboration-schema";
@@ -12,13 +13,13 @@ import { migrateModelSchema } from "./model-schema";
 // Cached across hot reloads, together with the file it points at, so a
 // changed database path opens a fresh connection instead of reusing one
 // bound to a file that has moved.
-const g = globalThis as unknown as { __opencrewbotDb?: { url: string; schema?: number; client: Promise<Client> } };
+const g = globalThis as unknown as { __opencrewbotDbs?: Map<string, { url: string; schema?: number; client: Promise<Client> }> };
 
 /** Bump when a table is added, so a hot-reloaded server re-runs the CREATE statements. */
 const SCHEMA_VERSION = 11;
 
-async function open(): Promise<Client> {
-  const db = createClient({ url: APP_DB_URL });
+async function open(url: string): Promise<Client> {
+  const db = createClient({ url });
   await db.batch(
     [
       "CREATE TABLE IF NOT EXISTS bots (id TEXT PRIMARY KEY, data TEXT NOT NULL)",
@@ -48,13 +49,14 @@ async function open(): Promise<Client> {
 }
 
 export function db(): Promise<Client> {
-  const cached = g.__opencrewbotDb;
-  if (cached?.url === APP_DB_URL && cached.schema === SCHEMA_VERSION) return cached.client;
-  // Close the old connection (an older build cached the bare promise).
-  const stale = cached && "client" in cached ? cached.client : (cached as unknown as Promise<Client> | undefined);
+  const url = workspaceId() === "owner" ? APP_DB_URL : appDbUrl();
+  const cache: Map<string, { url: string; schema?: number; client: Promise<Client> }> = (g.__opencrewbotDbs ??= new Map());
+  const cached = cache.get(url);
+  if (cached?.url === url && cached.schema === SCHEMA_VERSION) return cached.client;
+  const stale = cached?.client;
   void stale?.then((c) => c.close()).catch(() => {});
-  const client = open();
-  g.__opencrewbotDb = { url: APP_DB_URL, schema: SCHEMA_VERSION, client };
+  const client = open(url);
+  cache.set(url, { url, schema: SCHEMA_VERSION, client });
   return client;
 }
 

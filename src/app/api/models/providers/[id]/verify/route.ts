@@ -6,7 +6,8 @@ export async function POST(_request: Request, ctx: RouteContext<"/api/models/pro
   return handle(async () => {
     await body<Record<string, never>>(_request);
     const { id } = await ctx.params;
-    if (id !== "openai-compatible" && id !== "ollama") throw new InputError("Only configured compatible providers can be verified here.");
+    if (id !== "openai-compatible" && id !== "ollama" && id !== "nebius") throw new InputError("This provider cannot be verified here.");
+    if (id === "nebius" && process.env.OPENCREWBOT_PUBLIC_DEMO !== "1") throw new InputError("Use the deployment's provider configuration for Nebius.");
     return { verification: await verifyProviderConnection(id) };
   });
 }

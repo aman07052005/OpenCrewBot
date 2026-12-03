@@ -3,6 +3,8 @@
 // controller closes. The session's live view is published so the UI can show
 // (and let you take over) exactly what the bot is doing.
 import { publish } from "./bus";
+import { workspaceId } from "./workspace-context";
+import { cachedVisitorCredential } from "./provider-credentials";
 
 const API = "https://api.browserbase.com/v1";
 
@@ -14,8 +16,14 @@ interface LiveSession {
 
 const g = globalThis as unknown as { __opencrewbotBrowserbase?: Map<string, LiveSession> };
 const sessions = (g.__opencrewbotBrowserbase ??= new Map());
+const sessionKey = (botId: string) => `${workspaceId()}:${botId}`;
 
 function apiKey(): string {
+  if (process.env.OPENCREWBOT_PUBLIC_DEMO === "1") {
+    const key = cachedVisitorCredential("browserbase")?.apiKey;
+    if (key) return key;
+    throw new Error("Browserbase needs credentials configured for this visitor workspace.");
+  }
   const key = process.env.BROWSERBASE_API_KEY;
   if (!key) throw new Error("The browser runs on Browserbase. Set BROWSERBASE_API_KEY in .env and restart the app.");
   return key;
@@ -41,18 +49,18 @@ export async function createSession(botId: string): Promise<string> {
   const session = await call<{ id: string; projectId: string; connectUrl: string }>("/sessions", {
     method: "POST",
     body: {
-      ...(process.env.BROWSERBASE_PROJECT_ID ? { projectId: process.env.BROWSERBASE_PROJECT_ID } : {}),
+      ...((process.env.OPENCREWBOT_PUBLIC_DEMO === "1" ? (cachedVisitorCredential("browserbase") as { projectId?: string } | undefined)?.projectId : process.env.BROWSERBASE_PROJECT_ID) ? { projectId: process.env.OPENCREWBOT_PUBLIC_DEMO === "1" ? (cachedVisitorCredential("browserbase") as { projectId?: string } | undefined)?.projectId : process.env.BROWSERBASE_PROJECT_ID } : {}),
       timeout: Math.min(Math.max(minutes, 1), 360) * 60,
       userMetadata: { app: "opencrewbot", botId },
     },
   });
-  sessions.set(botId, { id: session.id, projectId: session.projectId, liveUrl: null });
+  sessions.set(sessionKey(botId), { id: session.id, projectId: session.projectId, liveUrl: null });
   return session.connectUrl;
 }
 
 /** Look up the live view once the browser is connected, and tell the UI. */
 export async function announceLiveView(botId: string): Promise<void> {
-  const session = sessions.get(botId);
+  const session = sessions.get(sessionKey(botId));
   if (!session) return;
   try {
     const debug = await call<{ debuggerFullscreenUrl?: string }>(`/sessions/${session.id}/debug`);
@@ -65,9 +73,10 @@ export async function announceLiveView(botId: string): Promise<void> {
 
 /** End the bot's session so it stops billing. Safe to call when there is none. */
 export async function releaseSession(botId: string): Promise<void> {
-  const session = sessions.get(botId);
+  const key = sessionKey(botId);
+  const session = sessions.get(key);
   if (!session) return;
-  sessions.delete(botId);
+  sessions.delete(key);
   publish({ type: "browser-session", botId, liveUrl: null });
   await call(`/sessions/${session.id}`, { method: "POST", body: { projectId: session.projectId, status: "REQUEST_RELEASE" } }).catch(() => {});
 }
@@ -75,6 +84,7 @@ export async function releaseSession(botId: string): Promise<void> {
 /** botId → live view URL, for the bootstrap payload after a page reload. */
 export function liveViews(): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [botId, s] of sessions) if (s.liveUrl) out[botId] = s.liveUrl;
+  const prefix = `${workspaceId()}:`;
+  for (const [key, s] of sessions) if (key.startsWith(prefix) && s.liveUrl) out[key.slice(prefix.length)] = s.liveUrl;
   return out;
 }

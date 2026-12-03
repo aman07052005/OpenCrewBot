@@ -1,9 +1,13 @@
 import { subscribe } from "@/lib/server/bus";
 import { boot } from "@/lib/server/service";
+import { withVisitorWorkspace } from "@/lib/server/workspace-context";
+import { loadVisitorCredentials } from "@/lib/server/provider-credentials";
 
 // One SSE stream carries every live update: message snapshots, text deltas,
 // who's running, and roster changes. The browser folds it into its state.
 export async function GET(request: Request) {
+  return withVisitorWorkspace(request.headers.get("x-opencrewbot-demo-visitor") ?? undefined, async () => {
+  await loadVisitorCredentials();
   await boot();
   const encoder = new TextEncoder();
   let cleanup = () => {};
@@ -43,5 +47,6 @@ export async function GET(request: Request) {
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
     },
+  });
   });
 }
