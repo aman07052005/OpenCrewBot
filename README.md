@@ -2,7 +2,6 @@
 <img src="docs/logo.svg" alt="OpenCrewBot mascot" width="88" />
 
 # OpenCrewBot 2.0
-### EDXSO AI Engineer Intern Assignment 3
 
 A local-first AI workforce: plan, delegate, execute, review and schedule business work with persistent memory and human-controlled permissions.
 
