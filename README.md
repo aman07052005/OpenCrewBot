@@ -6,7 +6,6 @@
 
 ### Autonomous AI Workforce & Multi-Agent Orchestration Platform
 
-**EDXSO AI Engineer Intern — Assignment 3**
 
 [![Next.js](https://img.shields.io/badge/Next.js-16.4.6-000000?logo=nextdotjs)](https://nextjs.org/)
 [![React](https://img.shields.io/badge/React-19.3.0-149ECA?logo=react)](https://react.dev/)
