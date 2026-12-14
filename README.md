@@ -18,7 +18,6 @@ A local-first AI workforce: plan, delegate, execute, review and schedule busines
 
 [![Watch Product Demo](https://img.shields.io/badge/Watch%20Product%20Demo-Google%20Drive-4285F4?style=for-the-badge&logo=googledrive&logoColor=white)](https://drive.google.com/file/d/1pb9Zw0F4gk-XodgpDLLWjhxoU3lM1YDy/view?usp=sharing)
 
-**EDXSO AI Engineer Intern | Assignment 3**
 
 [Watch the complete demonstration video](https://drive.google.com/file/d/1pb9Zw0F4gk-XodgpDLLWjhxoU3lM1YDy/view?usp=sharing)
 
